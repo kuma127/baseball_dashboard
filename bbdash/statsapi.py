@@ -123,7 +123,7 @@ def fetch_teams(season: int) -> list[dict]:
 
 
 def normalize_teams(teams: list[dict]) -> dict[int, dict]:
-    """team_id → {name, sport_id, level, league_id, league, parent_org_id}"""
+    """team_id → {name, sport_id, level, league_id, league, parent_org_id, abbreviation, location, venue, division}"""
     out = {}
     for t in teams:
         sport_id = t.get("sport", {}).get("id")
@@ -136,6 +136,10 @@ def normalize_teams(teams: list[dict]) -> dict[int, dict]:
             "league_id": t.get("league", {}).get("id"),
             "league": t.get("league", {}).get("name"),
             "parent_org_id": t.get("parentOrgId", t["id"] if sport_id == 1 else None),
+            "abbreviation": t.get("abbreviation"),
+            "location": t.get("locationName"),
+            "venue": t.get("venue", {}).get("name"),
+            "division": t.get("division", {}).get("name"),
         }
     return out
 

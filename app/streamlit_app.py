@@ -29,8 +29,9 @@ if not queries.db_exists():
 
 search_page = st.Page("views/search.py", title="選手検索", icon="🔍", url_path="search", default=True)
 player_page = st.Page("views/player.py", title="選手詳細", icon="📈", url_path="player")
+affiliates_page = st.Page("views/affiliates.py", title="傘下組織", icon="🏟️", url_path="affiliates")
 
 # 選手詳細ページから検索ページへ戻るときに使う
-st.session_state["pages"] = {"search": search_page, "player": player_page}
+st.session_state["pages"] = {"search": search_page, "player": player_page, "affiliates": affiliates_page}
 
-st.navigation([search_page, player_page], position="top").run()
+st.navigation([search_page, player_page, affiliates_page], position="top").run()

@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS teams (
     league_id     INTEGER,
     league        VARCHAR,
     parent_org_id INTEGER,
+    abbreviation  VARCHAR,
+    location      VARCHAR,
+    venue         VARCHAR,
+    division      VARCHAR,
     PRIMARY KEY (season, team_id)
 );
 
@@ -123,7 +127,18 @@ PITCHING_COLS = [
     "g", "gs", "outs", "tbf", "ab", "h", "hr",
     "bb", "ibb", "hbp", "so", "sf", "er", "r", "rehab",
 ]
-TEAM_COLS = ["season", "team_id", "name", "sport_id", "level", "league_id", "league", "parent_org_id"]
+TEAM_COLS = [
+    "season", "team_id", "name", "sport_id", "level", "league_id", "league", "parent_org_id",
+    "abbreviation", "location", "venue", "division",
+]
+
+# 既存の DB に後から追加した列（CREATE TABLE IF NOT EXISTS では既存テーブルに列が増えないため）
+MIGRATIONS = """
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS abbreviation VARCHAR;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS location VARCHAR;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS venue VARCHAR;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS division VARCHAR;
+"""
 PLAYER_COLS = [
     "player_id", "name", "birth_date", "bats", "throws", "primary_pos", "draft_year", "mlb_debut", "active",
 ]
@@ -293,6 +308,7 @@ def connect(path: Path | str = DEFAULT_DB_PATH) -> duckdb.DuckDBPyConnection:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(path))
     con.execute(SCHEMA)
+    con.execute(MIGRATIONS)
     return con
 
 

@@ -119,3 +119,60 @@ def transactions(player_id: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFram
     ORDER BY date, transaction_id
     """
     return _query(sql, [player_id], db_path=db_path)
+
+
+def affiliates(season: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    """その年度の全球団（MLB を含む）と、親球団（MLB 球団）の情報。
+
+    返す列: team_id, name, sport_id, level, level_rank, league, location, venue, abbreviation,
+            parent_id, parent, parent_abbr, parent_league, parent_division
+    MLB 球団は自分自身が親球団になる。
+    """
+    sql = f"""
+    SELECT t.team_id, t.name, t.sport_id, t.level, {level_rank_sql('t.sport_id')} AS level_rank,
+           t.league, t.location, t.venue, t.abbreviation,
+           p.team_id AS parent_id, p.name AS parent, p.abbreviation AS parent_abbr,
+           p.league AS parent_league, p.division AS parent_division
+    FROM teams t
+    LEFT JOIN teams p ON p.season = t.season AND p.team_id = t.parent_org_id
+    WHERE t.season = ?
+    ORDER BY p.name, level_rank DESC, t.name
+    """
+    return _query(sql, [season], db_path=db_path)
+
+
+def affiliate_changes(season: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame | None:
+    """前年度から親球団・階層・球団名が変わったマイナー球団と、増えた・なくなった球団。
+
+    前年度の球団一覧が DB にないときは None を返す。
+    返す列: team_id, name_prev, name, level_prev, level, parent_prev, parent, change
+    """
+    has_prev = _query("SELECT count(*) AS n FROM teams WHERE season = ?", [season - 1], db_path=db_path)
+    if int(has_prev["n"].iloc[0]) == 0:
+        return None
+    sql = """
+    WITH cur AS (
+        SELECT t.team_id, t.name, t.level, t.sport_id, p.name AS parent
+        FROM teams t LEFT JOIN teams p ON p.season = t.season AND p.team_id = t.parent_org_id
+        WHERE t.season = ? AND t.sport_id <> 1
+    ),
+    prev AS (
+        SELECT t.team_id, t.name, t.level, t.sport_id, p.name AS parent
+        FROM teams t LEFT JOIN teams p ON p.season = t.season AND p.team_id = t.parent_org_id
+        WHERE t.season = ? AND t.sport_id <> 1
+    )
+    SELECT coalesce(c.team_id, p.team_id) AS team_id,
+           p.name AS name_prev, c.name,
+           p.level AS level_prev, c.level,
+           p.parent AS parent_prev, c.parent,
+           CASE WHEN p.team_id IS NULL THEN 'new'
+                WHEN c.team_id IS NULL THEN 'removed'
+                ELSE 'changed' END AS change
+    FROM cur c FULL OUTER JOIN prev p ON p.team_id = c.team_id
+    WHERE p.team_id IS NULL OR c.team_id IS NULL
+       OR c.parent IS DISTINCT FROM p.parent
+       OR c.level IS DISTINCT FROM p.level
+       OR c.name IS DISTINCT FROM p.name
+    ORDER BY change, coalesce(c.parent, p.parent), coalesce(c.name, p.name)
+    """
+    return _query(sql, [season, season - 1], db_path=db_path)
