@@ -112,6 +112,7 @@
     <p><span class="tag in">IN</span>選手詳細（軌跡）ページ</p>
     <p><span class="tag in">IN</span>データ取得バッチとローカルDB</p>
     <p><span class="tag in">IN</span>リーグ平均の事前計算</p>
+    <p><span class="tag in">追加</span>傘下組織ページ（ユーザーの知見用。選手データとは独立。<a href="#screen-affiliates">4-3</a>）</p>
   </div>
   <div class="card">
     <h3>あとで追加するもの</h3>
@@ -167,6 +168,41 @@
   <li><strong>Statcastタブ：</strong>MLBとAAA（データがある年のみ）について、年度ごとの打球速度などを表示する。データがない階層は「データなし」と明示する。</li>
 </ul>
 
+<h3 id="screen-affiliates">4-3. 傘下組織（2026-11-28 追加）</h3>
+<p>選手データとは独立した、ユーザーの知見のためのヘルプページ。マイナー球団がどの MLB 球団の傘下にいるかを年度ごとに確認する。</p>
+<div class="card wire">┌──────────────────────────────────────────────────────────┐
+│ 年度: [2024年] [2025年] [●2026年]                         │
+├──────────────────────────────────────────────────────────┤
+│ [球団別一覧] [マイナー球団から探す] [前年度からの変更]    │
+├──────────────────────────────────────────────────────────┤
+│ ① 球団別一覧（地区順）                                     │
+│  地区     MLB球団     AAA          AA         A+   A  Rk   │
+│  AL東地区 Orioles     Norfolk      Chesapeake ...  ... ... │
+│  AL東地区 Red Sox     Worcester    Portland   ...  ... ... │
+│  ...                                                       │
+│  球団の詳細: [MLB球団を選ぶ ▼]                             │
+│   階層  球団           リーグ   所在地   球場              │
+├──────────────────────────────────────────────────────────┤
+│ ② マイナー球団から探す                                     │
+│  [ 球団名・所在地・親球団で絞り込み ]                      │
+│   球団  階層  リーグ  所在地  親球団  地区                 │
+├──────────────────────────────────────────────────────────┤
+│ ③ 前年度からの変更                                         │
+│   種類（変更/新規/なくなった）  球団  階層  内容           │
+│   変更  Rancho Cucamonga Quakes  A                         │
+│         親球団 Los Angeles Dodgers → Los Angeles Angels    │
+└──────────────────────────────────────────────────────────┘</div>
+<table>
+  <tr><th>項目</th><th>仕様</th></tr>
+  <tr><td>年度</td><td>DB に球団一覧がある年度から選ぶ（既定は最新）。傘下の関係・球団名・階層は年度ごとに変わるため。</td></tr>
+  <tr><td>① 球団別一覧</td><td>MLB 30球団を地区順（AL 東・中・西 → NL 東・中・西）に並べ、AAA / AA / A+ / A / Rk の傘下球団を横に並べる。ルーキーリーグ（FCL / ACL / DSL）は1球団に2〜3チームあることが多いので「 / 」でつなぐ。</td></tr>
+  <tr><td>球団の詳細</td><td>MLB 球団を1つ選ぶと、本拠地と球場、傘下球団ごとのリーグ・所在地・球場を表示する。</td></tr>
+  <tr><td>② マイナー球団から探す</td><td>球団名・所在地・親球団の部分一致で絞り込む（大文字小文字とアクセント記号は無視）。階層の高い順に並べる。</td></tr>
+  <tr><td>③ 前年度からの変更</td><td>前年度と比べて、親球団・階層・球団名のいずれかが変わった球団（変更）、増えた球団（新規）、なくなった球団を出す。チームは名前ではなく ID で照合する（球団名の変更を「なくなった＋新規」と誤認しないため）。前年度の球団一覧が DB にない年度は「比較できません」と表示する。</td></tr>
+  <tr><td>データ</td><td><code>teams</code> テーブル（親球団 <code>parent_org_id</code>、地区・所在地・球場・略称）。選手データの取得バッチで年度ごとに入る。API への追加のリクエストはない。</td></tr>
+  <tr><td>実装</td><td><code>app/views/affiliates.py</code>、クエリは <code>bbdash/queries.py</code> の <code>affiliates()</code> / <code>affiliate_changes()</code>。</td></tr>
+</table>
+
 <!-- ========================================================= -->
 <h2 id="metrics">5. 指標</h2>
 <table>
@@ -206,7 +242,9 @@
  build_league_avg.py ┘</code></pre>
 
 <h3>6-3. テーブル案</h3>
-<pre><code>players          (player_id PK, name, name_ascii, birth_date, bats, throws,
+<pre><code>teams            (season, team_id, name, sport_id, level, league_id, league,
+                  parent_org_id, abbreviation, location, venue, division)  -- 年度ごと。傘下組織ページでも使う
+players          (player_id PK, name, name_ascii, birth_date, bats, throws,
                   primary_pos, draft_year, draft_round, mlb_debut)
 season_batting   (player_id, season, sport_id, league_id, team_id,
                   pa, ab, h, 2b, 3b, hr, bb, so, hbp, sf, ...)   -- チーム単位で保存し、合算はビューで作る
