@@ -73,6 +73,28 @@ def fetch_transactions(player_id: int) -> list[dict]:
     return get_json("/transactions", {"playerId": player_id}).get("transactions", [])
 
 
+def fetch_teams(season: int) -> list[dict]:
+    """その年度の MLB とマイナー各階層の球団一覧。球団名と階層は年度ごとに変わりうる。"""
+    sport_ids = ",".join(str(s) for s in LEVELS)
+    return get_json("/teams", {"sportIds": sport_ids, "season": season}).get("teams", [])
+
+
+def normalize_teams(teams: list[dict]) -> dict[int, dict]:
+    """team_id → {name, sport_id, level, parent_org_id}"""
+    out = {}
+    for t in teams:
+        sport_id = t.get("sport", {}).get("id")
+        if sport_id not in LEVELS:
+            continue
+        out[t["id"]] = {
+            "name": t["name"],
+            "sport_id": sport_id,
+            "level": LEVELS[sport_id],
+            "parent_org_id": t.get("parentOrgId", t["id"] if sport_id == 1 else None),
+        }
+    return out
+
+
 # ---------------------------------------------------------------- 整形
 
 
@@ -180,16 +202,31 @@ def classify_transaction(t: dict) -> str:
         return "call_up"
     if code == "OPT":
         return "optioned"
-    if code == "ASG" and t.get("fromTeam") and t.get("toTeam"):
-        return "assigned"  # マイナー間の移動。昇格か降格かは球団の階層で判定する
-    if code in ("SGN", "DR"):
+    if code == "ASG" and t.get("toTeam") and "invited" not in desc:
+        # 球団への割り当て（キャンプ招待は除く）。アマチュアのチームも含まれるので、
+        # 昇格・降格の判定とアマチュアの除外は bbdash.career で球団の階層を見て行う。
+        return "assigned"
+    if code in ("SGN", "SFA", "DR"):  # 契約 / FA 契約 / ドラフト
         return "signed"
     return "other"
 
 
 def normalize_transactions(transactions: list[dict]) -> list[dict]:
+    """同じ日・同じイベント・同じ移動元と移動先の重複記録は1件にまとめる（説明文の表記揺れは無視）。"""
     out = []
+    seen = set()
     for t in transactions:
+        key = (
+            t.get("date"),
+            classify_transaction(t),
+            t.get("fromTeam", {}).get("id"),
+            t.get("toTeam", {}).get("id"),
+        )
+        if key[1] == "other":  # 分類対象外は説明文まで見て、別の記録を潰さないようにする
+            key += (t.get("description"),)
+        if key in seen:
+            continue
+        seen.add(key)
         out.append(
             {
                 "date": t.get("date"),
