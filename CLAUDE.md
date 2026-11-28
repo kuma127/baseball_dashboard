@@ -29,6 +29,8 @@ uv run streamlit run app/streamlit_app.py                # アプリを起動す
 uv run python scripts/fetch_player.py "Jackson Holliday" # 選手1人分の API 応答を確認する（調査用）
 ```
 
+**`bbdash/` を変更したら、起動中の Streamlit を再起動する。** 起動ファイルが `app/` にあるため `bbdash/` は変更の監視対象外で、再起動しないと古いコードが使われ続ける（新しい関数を呼ぶと `AttributeError` になる）。`app/` 以下の変更はページを読み直せば反映される。`bbdash/` を変更したときは、ユーザーへの報告で再起動が必要なことを伝える。
+
 年度単位のデータ取得・更新・作り直しは、Skill の `fetch-season`（[.claude/skills/fetch-season/SKILL.md](.claude/skills/fetch-season/SKILL.md)）の手順に従う。実行前に、年度ごとの事前チェックとユーザーの確認が必要。
 
 ## コードの構成
