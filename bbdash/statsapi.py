@@ -291,7 +291,8 @@ def classify_transaction(t: dict) -> str:
         # 球団への割り当て（キャンプ招待は除く）。アマチュアのチームも含まれるので、
         # 昇格・降格の判定とアマチュアの除外は bbdash.career で球団の階層を見て行う。
         return "assigned"
-    if code in ("SGN", "SFA", "DR"):  # 契約 / FA 契約 / ドラフト
+    # 契約 / FA 契約 / ドラフト / 独立リーグ等からの獲得（PUR・ACQ・OBT・CP。ACQ 以降は2026年から使われている）
+    if code in ("SGN", "SFA", "DR", "PUR", "ACQ", "OBT", "CP"):
         return "signed"
     # --- 所属先が変わるもの（2025年の全記録を集計して追加）
     if code == "OUT":  # 40人枠から外してマイナーへ（ほぼ MLB → AAA）。実質的な降格
@@ -311,7 +312,7 @@ def classify_transaction(t: dict) -> str:
         return "free_agent"
     if code == "RET":
         return "retired"
-    # NUM（背番号変更）、SU（出場停止）、LON（海外リーグへのレンタル）、DEC（死去）、
+    # NUM（背番号変更）、SU（出場停止）、LON（海外リーグへのレンタル）、DEC（死去）、DEI（出場資格なし）、
     # IL 以外の SC（ステータス変更）などは対象外
     return "other"
 

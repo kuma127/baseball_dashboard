@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 from bbdash import db, statsapi  # noqa: E402
 
 # classify_transaction で意図的に other にしている種別コード
-KNOWN_OTHER_CODES = {"SC", "ASG", "NUM", "SU", "LON", "DEC"}
+KNOWN_OTHER_CODES = {"SC", "ASG", "NUM", "SU", "LON", "DEC", "DEI"}
 
 MLB_OPS_RANGE = (0.680, 0.770)
 MLB_ERA_RANGE = (3.6, 4.8)
