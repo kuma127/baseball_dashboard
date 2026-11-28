@@ -12,16 +12,50 @@ MLBの選手について、**マイナーリーグを含めた詳細なデータ
 
 Streamlitで試作（MVP）を作っている段階。
 
-- 試作で作る画面は「選手検索」と「選手詳細（軌跡）」の2つ。選手比較とランキングは後回し。
-- データはバッチで事前に取得してDuckDBに保存し、アプリはDBを読むだけにする。
+- 「選手検索」と「選手詳細（軌跡）」の2画面はできている。選手比較とランキングは後回し。
+- DB に入っているのは **2024〜2026年**。2021〜2023年は今のコードのまま取得できる。2020年以前は事前の対応が必要（[docs/todo.md](docs/todo.md) の課題C）。
+- Statcast（Baseball Savant）はまだ取り込んでいない。
 - 試作の成功基準：任意の選手の軌跡が数秒で表示されること。
 
-設計の詳細（決定事項、画面設計、使う指標、テーブル案、リスク）は [docs/idea.html](docs/idea.html) にまとめてある。
+設計の詳細（決定事項、画面設計、使う指標、テーブル案、リスク）は [docs/idea.html](docs/idea.html)、残っている課題と対応済みの内容は [docs/todo.md](docs/todo.md) にまとめてある。
+
+## よく使うコマンド
+
+```bash
+uv sync                                                  # 依存ライブラリのインストール
+uv run python scripts/build_season.py 2024               # 1シーズン分を取得して DuckDB に入れる（初回は約10分）
+uv run python scripts/check_season.py 2024 --api-check 2 # 取り込んだデータを検証する
+uv run streamlit run app/streamlit_app.py                # アプリを起動する
+uv run python scripts/fetch_player.py "Jackson Holliday" # 選手1人分の API 応答を確認する（調査用）
+```
+
+年度単位のデータ取得・更新・作り直しは、Skill の `fetch-season`（[.claude/skills/fetch-season/SKILL.md](.claude/skills/fetch-season/SKILL.md)）の手順に従う。実行前に、年度ごとの事前チェックとユーザーの確認が必要。
+
+## コードの構成
+
+| 場所 | 役割 |
+|---|---|
+| `bbdash/statsapi.py` | MLB Stats API の取得（間隔制御・再試行つき）と整形、移籍記録の分類 |
+| `bbdash/career.py` | 昇格・降格の判定、リハビリ出場の印付け |
+| `bbdash/db.py` | DuckDB のスキーマ、年度単位の入れ替え、リーグ平均、指標ビュー |
+| `bbdash/queries.py` | 画面用のクエリ |
+| `scripts/build_season.py` | 1シーズン分の取得バッチ |
+| `scripts/check_season.py` | 取り込んだデータの検証 |
+| `app/` | Streamlit アプリ（`charts.py` が軌跡グラフ、`views/` が各ページ） |
+| `data/` | DuckDB（`baseball.duckdb`）と API 応答のキャッシュ（`raw/`）。Git の管理外 |
+
+## データの扱いの約束事
+
+- **チームは名前ではなく ID でつなぐ。** 球団名は年度によって変わる（例：Bowie Baysox → Chesapeake Baysox）。表示名は `teams` テーブルのその年度の名前を使う。
+- **成績はチーム単位で保存する。** 同じ年・同じ階層の複数球団の合算は、ビュー（`batting_stats` / `pitching_stats`）の `grain = 'level'` の行で計算する。`grain = 'team'` がチーム別の行。
+- **リハビリ出場には印を付ける。** 成績の行の `rehab` 列が `'rehab'`（リハビリだけ）か `'mixed'`（通常の出場と混在）。軌跡グラフで降格と見間違えないようにするため。
+- **リーグ平均はリーグ単位**（階層単位ではない）で、リハビリ出場も母集団に含める。パークファクターの補正はしていない。
+- **新しい移籍記録の種別コード**が出たら、`statsapi.classify_transaction` に分類を足す。所属先が変わるものは `career.ROSTER_EVENTS` にも足す。`check_season.py` の検証で検出できる。
 
 ## 主なデータソース
 
 - **MLB Stats API**（`statsapi.mlb.com/api/v1`）：選手情報、年度×階層の成績、移籍・昇格の記録
-- **Baseball Savant**：Statcastのデータ（MLBとAAAの一部）
+- **Baseball Savant**：Statcastのデータ（MLBとAAAの一部）。未導入
 
 ### API 利用時の注意
 
