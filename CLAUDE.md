@@ -23,6 +23,12 @@ Streamlitで試作（MVP）を作っている段階。
 - **MLB Stats API**（`statsapi.mlb.com/api/v1`）：選手情報、年度×階層の成績、移籍・昇格の記録
 - **Baseball Savant**：Statcastのデータ（MLBとAAAの一部）
 
+### API 利用時の注意
+
+- MLB Stats API の利用規約（[copyright.txt](http://gdx.mlb.com/components/copyright.txt)）では、「個人的・非商用・大量取得でない利用」だけが許可されている。取得したデータを一般公開するサイトは、この範囲を超える可能性が高い。
+- APIキーも公表された回数制限もないが、負荷をかけないようにする。リクエストは `bbdash.statsapi.get_json` を通し、1本ずつ、既定で1秒以上の間隔を空けて送る。
+- 取得結果は `data/raw/` に保存して使い回し、同じデータを何度も取りに行かない。
+
 ## 言語
 
 ユーザーとのやり取りとドキュメントは日本語で書く。

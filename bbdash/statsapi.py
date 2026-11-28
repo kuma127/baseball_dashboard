@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -33,19 +35,60 @@ LEVELS: dict[int, str] = {
 LEVEL_ORDER = {sid: i for i, sid in enumerate([16, 14, 13, 12, 11, 1])}
 
 
-def get_json(path: str, params: dict[str, Any] | None = None, retries: int = 3) -> dict:
+# ---------------------------------------------------------------- リクエスト間隔の制御
+#
+# 利用規約（http://gdx.mlb.com/components/copyright.txt）では「個人的・非商用・大量取得でない利用」
+# のみ許可されている。公表された回数制限はないが、負荷をかけないよう全リクエストの間隔を空ける。
+# スレッドから同時に呼ばれても、プロセス全体で min_interval 秒に1回までにする。
+
+DEFAULT_MIN_INTERVAL = 1.0  # 秒
+MAX_RETRY_WAIT = 60.0  # 秒
+
+_min_interval = DEFAULT_MIN_INTERVAL
+_throttle_lock = threading.Lock()
+_last_request_at = 0.0
+
+
+def set_min_interval(seconds: float) -> None:
+    """リクエストの最小間隔（秒）を変える。"""
+    global _min_interval
+    _min_interval = max(0.0, seconds)
+
+
+def _wait_turn() -> None:
+    global _last_request_at
+    with _throttle_lock:
+        wait = _last_request_at + _min_interval - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_request_at = time.monotonic()
+
+
+def get_json(path: str, params: dict[str, Any] | None = None, retries: int = 4) -> dict:
+    """GET してJSONを返す。失敗時は待ち時間を延ばしながら再試行する（2, 4, 8秒…）。
+
+    429（リクエスト過多）や 503 で Retry-After が返ってきた場合は、その秒数だけ待つ。
+    404 などのクライアントエラーは再試行しても結果が変わらないので、すぐに例外を投げる。
+    """
     url = f"{BASE_URL}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(retries):
+        _wait_turn()
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
                 return json.load(res)
-        except Exception:
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == retries - 1:
+                raise
+            retry_after = e.headers.get("Retry-After", "")
+            wait = float(retry_after) if retry_after.isdigit() else 2 ** (attempt + 1)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
             if attempt == retries - 1:
                 raise
-            time.sleep(2**attempt)
+            wait = 2 ** (attempt + 1)
+        time.sleep(min(wait, MAX_RETRY_WAIT))
     raise AssertionError("unreachable")
 
 
@@ -80,7 +123,7 @@ def fetch_teams(season: int) -> list[dict]:
 
 
 def normalize_teams(teams: list[dict]) -> dict[int, dict]:
-    """team_id → {name, sport_id, level, parent_org_id}"""
+    """team_id → {name, sport_id, level, league_id, league, parent_org_id}"""
     out = {}
     for t in teams:
         sport_id = t.get("sport", {}).get("id")
@@ -90,9 +133,48 @@ def normalize_teams(teams: list[dict]) -> dict[int, dict]:
             "name": t["name"],
             "sport_id": sport_id,
             "level": LEVELS[sport_id],
+            "league_id": t.get("league", {}).get("id"),
+            "league": t.get("league", {}).get("name"),
             "parent_org_id": t.get("parentOrgId", t["id"] if sport_id == 1 else None),
         }
     return out
+
+
+def fetch_team_stats(team_id: int, season: int, group: str) -> list[dict]:
+    """チーム単位の選手成績（group は "hitting" か "pitching"）。
+
+    /stats を sportId で呼ぶと、複数球団に所属した選手は合算の1行（チームは1つだけ）になり、
+    チーム別に分けられない。teamId を指定すると、そのチームでの成績だけが返る。
+    """
+    data = get_json(
+        "/stats",
+        {
+            "stats": "season",
+            "group": group,
+            "teamId": team_id,
+            "season": season,
+            "playerPool": "ALL",
+            "limit": 1000,
+        },
+    )
+    return data["stats"][0]["splits"] if data.get("stats") else []
+
+
+def fetch_sport_players(sport_id: int, season: int) -> list[dict]:
+    """その年度にその階層に登録された選手の一覧（選手マスタ用）。"""
+    return get_json(f"/sports/{sport_id}/players", {"season": season}).get("people", [])
+
+
+def fetch_people(player_ids: list[int]) -> list[dict]:
+    """選手情報をまとめて取得する（1回あたり最大100人程度にする）。"""
+    ids = ",".join(str(i) for i in player_ids)
+    return get_json("/people", {"personIds": ids}).get("people", [])
+
+
+def fetch_transactions_range(start_date: str, end_date: str) -> list[dict]:
+    """期間内の全移籍記録（日付は YYYY-MM-DD）。1日あたり数百件あるので月単位で呼ぶ。"""
+    data = get_json("/transactions", {"startDate": start_date, "endDate": end_date})
+    return data.get("transactions", [])
 
 
 # ---------------------------------------------------------------- 整形
@@ -133,6 +215,7 @@ def _base(sp: dict) -> dict:
         "league": sp.get("league", {}).get("name"),
         "team_id": sp["team"]["id"],
         "team": sp["team"]["name"],
+        "player_id": sp.get("player", {}).get("id"),
         "age": sp["stat"].get("age"),
     }
 
@@ -175,6 +258,8 @@ def normalize_pitching(splits: list[dict]) -> list[dict]:
                 "gs": s.get("gamesStarted", 0),
                 "outs": s.get("outs", 0),
                 "tbf": s.get("battersFaced", 0),
+                "ab": s.get("atBats", 0),
+                "sf": s.get("sacFlies", 0),
                 "h": s.get("hits", 0),
                 "hr": s.get("homeRuns", 0),
                 "bb": s.get("baseOnBalls", 0),
@@ -217,18 +302,21 @@ def normalize_transactions(transactions: list[dict]) -> list[dict]:
     seen = set()
     for t in transactions:
         key = (
+            t.get("person", {}).get("id"),
             t.get("date"),
             classify_transaction(t),
             t.get("fromTeam", {}).get("id"),
             t.get("toTeam", {}).get("id"),
         )
-        if key[1] == "other":  # 分類対象外は説明文まで見て、別の記録を潰さないようにする
+        if key[2] == "other":  # 分類対象外は説明文まで見て、別の記録を潰さないようにする
             key += (t.get("description"),)
         if key in seen:
             continue
         seen.add(key)
         out.append(
             {
+                "transaction_id": t.get("id"),
+                "player_id": t.get("person", {}).get("id"),
                 "date": t.get("date"),
                 "type_code": t.get("typeCode"),
                 "event": classify_transaction(t),
