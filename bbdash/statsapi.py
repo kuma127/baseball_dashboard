@@ -293,6 +293,26 @@ def classify_transaction(t: dict) -> str:
         return "assigned"
     if code in ("SGN", "SFA", "DR"):  # 契約 / FA 契約 / ドラフト
         return "signed"
+    # --- 所属先が変わるもの（2025年の全記録を集計して追加）
+    if code == "OUT":  # 40人枠から外してマイナーへ（ほぼ MLB → AAA）。実質的な降格
+        return "outrighted"
+    if code == "CLW":  # ウェーバーで他球団が獲得
+        return "claimed"
+    if code in ("R5", "R5M"):  # ルール5ドラフト（R5M はマイナーフェーズ）
+        return "rule5"
+    if code == "RTN":  # ルール5で獲得した選手の元球団への返却
+        return "returned"
+    # --- 所属先は変わらないが、イベントとして表示するもの
+    if code == "DES":  # DFA（designated for assignment）
+        return "dfa"
+    if code == "REL":
+        return "released"
+    if code == "DFA":  # コード名に反して、中身は「FA を選択（elected free agency）」
+        return "free_agent"
+    if code == "RET":
+        return "retired"
+    # NUM（背番号変更）、SU（出場停止）、LON（海外リーグへのレンタル）、DEC（死去）、
+    # IL 以外の SC（ステータス変更）などは対象外
     return "other"
 
 

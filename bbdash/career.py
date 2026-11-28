@@ -18,7 +18,10 @@ TeamsBySeason = dict[int, dict[int, dict]]
 SEASON_START = "04-15"
 
 # 選手の「所属先（本来いるべきチーム）」を変えるイベント。リハビリと IL は所属先を変えない。
-ROSTER_EVENTS = {"signed", "assigned", "promoted", "demoted", "lateral", "call_up", "optioned", "trade"}
+ROSTER_EVENTS = {
+    "signed", "assigned", "promoted", "demoted", "lateral", "call_up", "optioned", "trade",
+    "outrighted", "claimed", "rule5", "returned",
+}
 
 
 def _season(date: str | None) -> int | None:

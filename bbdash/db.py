@@ -324,9 +324,24 @@ def replace_season(
         con.execute("DELETE FROM teams WHERE season = ?", [season])
         con.execute("DELETE FROM season_batting WHERE season = ?", [season])
         con.execute("DELETE FROM season_pitching WHERE season = ?", [season])
-        con.execute(
-            "DELETE FROM transactions WHERE date BETWEEN ? AND ?", list(transactions_range)
+        # 移籍記録の期間は前後の年度のバッチと重なる（例: 2025年10〜12月は 2025年分と 2026年分の両方）。
+        # 期間内の全記録を消すと、今回の年度に成績がない選手の記録まで消えるので、
+        # 今回書き込む選手（その年度に成績がある選手）の記録だけを入れ替える。
+        player_ids = pd.DataFrame(
+            {"player_id": sorted({r["player_id"] for r in batting + pitching})}, dtype="int64"
         )
+        con.register("_season_players", player_ids)
+        try:
+            con.execute(
+                """
+                DELETE FROM transactions
+                WHERE date BETWEEN ? AND ?
+                  AND player_id IN (SELECT player_id FROM _season_players)
+                """,
+                list(transactions_range),
+            )
+        finally:
+            con.unregister("_season_players")
         _insert(con, "teams", TEAM_COLS, teams)
         _insert(con, "season_batting", BATTING_COLS, batting)
         _insert(con, "season_pitching", PITCHING_COLS, pitching)
