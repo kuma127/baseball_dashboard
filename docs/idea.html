@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>baseball_dashboard — 試作アイデア整理</title>
+<style>
+  :root {
+    --bg: #fafaf8; --fg: #1f2328; --muted: #656d76; --line: #d8dee4;
+    --card: #ffffff; --accent: #1f6feb; --accent-bg: #ddf4ff;
+    --warn: #9a6700; --warn-bg: #fff8c5; --ok: #1a7f37; --ok-bg: #dafbe1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d;
+      --card: #161b22; --accent: #4493f8; --accent-bg: #0c2d6b;
+      --warn: #d29922; --warn-bg: #3b2e05; --ok: #3fb950; --ok-bg: #0f3d1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    line-height: 1.75; font-size: 15px;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 48px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  nav { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  nav a { color: var(--accent); text-decoration: none; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin: 12px 0; }
+  .lead { font-size: 17px; border-left: 4px solid var(--accent); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); margin: 12px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--bg); font-weight: 600; white-space: nowrap; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+         background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px;
+        overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { border: none; padding: 0; background: none; }
+  .tag { display: inline-block; font-size: 12px; padding: 0 8px; border-radius: 10px; margin-right: 4px; }
+  .tag.in { background: var(--ok-bg); color: var(--ok); }
+  .tag.out { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+  .warn { background: var(--warn-bg); border-color: var(--warn); }
+  .warn strong { color: var(--warn); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } nav ol { columns: 1; } }
+  .wire { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre; line-height: 1.45; }
+  ul.check { list-style: none; padding-left: 0; }
+  ul.check li::before { content: "☐ "; color: var(--muted); }
+  footer { margin-top: 60px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>baseball_dashboard — 試作アイデア整理</h1>
+<p class="sub">Streamlit試作（MVP）に向けた設計メモ／2026-11-28 ヒアリング結果</p>
+
+<nav>
+<ol>
+  <li><a href="#concept">コンセプト</a></li>
+  <li><a href="#decisions">決定事項一覧</a></li>
+  <li><a href="#scope">MVPのスコープ</a></li>
+  <li><a href="#screens">画面設計</a></li>
+  <li><a href="#metrics">指標</a></li>
+  <li><a href="#data">データ設計</a></li>
+  <li><a href="#risks">リスク・注意点</a></li>
+  <li><a href="#open">未決事項</a></li>
+  <li><a href="#next">次のステップ</a></li>
+</ol>
+</nav>
+
+<!-- ========================================================= -->
+<h2 id="concept">1. コンセプト</h2>
+<div class="card lead">
+  <strong>直近10年に在籍した任意のMLB／マイナー選手について、ルーキーリーグからMLBまでの「軌跡」を数秒で一望できる、自分用の分析ツール。</strong>
+</div>
+<ul>
+  <li><strong>利用者：</strong>自分。見た目より、情報の密度と表示の速さを優先する。</li>
+  <li><strong>目玉の体験：</strong>階層ごとの成績推移を、リーグ平均と比べた相対値と、昇格や移籍のイベントとあわせて見ること。</li>
+  <li><strong>対象：</strong>打者と投手の両方。日本人選手やNPB出身の選手も特別扱いはしない。</li>
+</ul>
+
+<!-- ========================================================= -->
+<h2 id="decisions">2. 決定事項一覧</h2>
+<table>
+  <tr><th>論点</th><th>決定</th><th>補足</th></tr>
+  <tr><td>利用者</td><td>自分用（分析ツール）</td><td>公開はしない前提。凝ったUIや認証はいらない</td></tr>
+  <tr><td>コア体験</td><td>マイナー→MLBの軌跡</td><td>ほかの機能は軌跡画面を補うものと位置づける</td></tr>
+  <tr><td>対象選手</td><td>打者・投手の両方</td><td>二刀流の選手は打撃と投球の両タブを表示（全選手に同じルールを適用）</td></tr>
+  <tr><td>日本人・NPB</td><td>特別扱いなし</td><td>NPB時代の成績は対象外</td></tr>
+  <tr><td>時間の粒度</td><td>年度×階層</td><td>月別や試合単位は将来の拡張で対応</td></tr>
+  <tr><td>年代</td><td>直近10年程度（2016〜2026）</td><td>2020年はマイナーのシーズンがなかったため欠ける</td></tr>
+  <tr><td>指標</td><td>率系の指標＋Statcast</td><td>Statcastは別タブで、データがあるMLBとAAAのみ表示</td></tr>
+  <tr><td>データ取得</td><td>事前にバッチで取得してDBに保存</td><td>リーグ平均比を出すには全選手のデータが必要なため</td></tr>
+  <tr><td>グラフの横軸</td><td>年度（年齢に切り替え可能）</td><td>将来の選手比較でも同じ切り替えを使う</td></tr>
+  <tr><td>複数球団への所属</td><td>合算行を表示し、展開するとチーム別の内訳</td><td>同じ年・同じ階層で途中移籍した場合など</td></tr>
+  <tr><td>小さいサンプル</td><td>表示はするが薄く描く</td><td>点の大きさをPA／IPに比例させ、少ないものは透明度を下げる</td></tr>
+  <tr><td>成功の基準</td><td>任意の選手の軌跡が数秒で表示されること</td><td>検索から詳細ページの表示まで</td></tr>
+</table>
+
+<!-- ========================================================= -->
+<h2 id="scope">3. MVPのスコープ</h2>
+<div class="grid">
+  <div class="card">
+    <h3>入れるもの</h3>
+    <p><span class="tag in">IN</span>選手検索（名前の部分一致）</p>
+    <p><span class="tag in">IN</span>選手詳細（軌跡）ページ</p>
+    <p><span class="tag in">IN</span>データ取得バッチとローカルDB</p>
+    <p><span class="tag in">IN</span>リーグ平均の事前計算</p>
+  </div>
+  <div class="card">
+    <h3>あとで追加するもの</h3>
+    <p><span class="tag out">LATER</span>選手比較（2〜3人の重ね合わせ）</p>
+    <p><span class="tag out">LATER</span>ランキングと条件フィルタ（プロスペクト発掘）</p>
+    <p><span class="tag out">LATER</span>月別・試合単位の推移</p>
+    <p><span class="tag out">LATER</span>Next.jsなどへの本格移行</p>
+  </div>
+</div>
+
+<!-- ========================================================= -->
+<h2 id="screens">4. 画面設計</h2>
+
+<h3>4-1. 選手検索</h3>
+<div class="card wire">┌──────────────────────────────────────────────┐
+│  🔍 [ 選手名を入力...              ]          │
+├──────────────────────────────────────────────┤
+│  名前            Pos  年齢  最新所属   最高階層│
+│  ──────────────────────────────────────────  │
+│  Jackson Holliday SS   22   BAL (MLB)  MLB     │
+│  Jackson Merrill  CF   23   SD  (MLB)  MLB     │
+│  Jackson Jobe     P    24   DET (AAA)  MLB     │
+└──────────────────────────────────────────────┘
+  → 行をクリックすると選手詳細へ（URLの ?player_id= で状態を保持）</div>
+
+<h3>4-2. 選手詳細（軌跡）</h3>
+<div class="card wire">┌──────────────────────────────────────────────────────┐
+│ ヘッダ：氏名 / Pos / 投打 / 生年月日 / ドラフト情報   │
+├──────────────────────────────────────────────────────┤
+│ [打撃] [投球] [Statcast]    横軸:(●年度 ○年齢)        │
+├──────────────────────────────────────────────────────┤
+│ ① 軌跡グラフ                                           │
+│   指標選択: [OPS+ ▼]  (K%+, BB%+, ISO+ ...)            │
+│                                                        │
+│   150 ┤            ●AA                                 │
+│   100 ┼ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─  ← リーグ平均=100   │
+│    50 ┤  ○Rk  ●A+      ●AAA   ●MLB                     │
+│       └──┬────┬────┬────┬────┬──                       │
+│         2021 2022 2023 2024 2025                       │
+│   ▲昇格  ▼降格  ◆トレード  ✚IL（縦線とマーカーで表示） │
+│   ※色＝階層、点の大きさ＝PA/IP、小サンプルは薄く      │
+├──────────────────────────────────────────────────────┤
+│ ② 年度×階層の成績表                                    │
+│   年度 階層 チーム  年齢(Δ) PA  K%  BB%  ISO  OPS  OPS+ │
+│   2024 AAA  合算 ▸  21(-5.1) 312 ...                   │
+│              ├ Team A        180 ...                   │
+│              └ Team B        132 ...                   │
+├──────────────────────────────────────────────────────┤
+│ ③ 移籍・昇格のタイムライン（日付順のリスト）           │
+└──────────────────────────────────────────────────────┘</div>
+<ul>
+  <li><strong>年齢(Δ)：</strong>その階層・リーグの平均年齢との差。試作の決定事項には入っていないが、追加の手間が小さく軌跡の解釈に役立つので、表の1列として入れる案。</li>
+  <li><strong>Statcastタブ：</strong>MLBとAAA（データがある年のみ）について、年度ごとの打球速度などを表示する。データがない階層は「データなし」と明示する。</li>
+</ul>
+
+<!-- ========================================================= -->
+<h2 id="metrics">5. 指標</h2>
+<table>
+  <tr><th>区分</th><th>打者</th><th>投手</th></tr>
+  <tr><td>量</td><td>G, PA, AB</td><td>G, GS, IP, TBF</td></tr>
+  <tr><td>率系（全階層）</td><td>AVG / OBP / SLG / OPS, K%, BB%, ISO, BABIP, HR%</td><td>ERA, K%, BB%, K-BB%, HR/9, BABIP, FIP, WHIP</td></tr>
+  <tr><td>リーグ平均比（100＝平均）</td><td>OPS+, K%+, BB%+, ISO+</td><td>ERA-, FIP-, K%+, BB%+</td></tr>
+  <tr><td>Statcast（MLB・AAA）</td><td>平均打球速度, Barrel%, Hard-Hit%, xwOBA, Sweet-Spot%</td><td>平均球速, Whiff%, CSW%, xwOBA（被）, 球種割合</td></tr>
+</table>
+<div class="card">
+  <strong>リーグ平均比の計算方針（試作版）</strong><br>
+  まず <code>指標値 ÷ 同じ年度・同じリーグの平均 × 100</code> という単純な比で十分とする（ERA−やFIP−は低いほど良い）。
+  階層単位ではなく<strong>リーグ単位</strong>（例：AAAならPCLとIL）で平均を出す。打者有利のリーグとの差を補正するのが目的のため。
+  パークファクターによる補正は試作では行わない。
+</div>
+
+<!-- ========================================================= -->
+<h2 id="data">6. データ設計</h2>
+
+<h3>6-1. データソース</h3>
+<table>
+  <tr><th>ソース</th><th>用途</th><th>メモ</th></tr>
+  <tr><td>MLB Stats API<br><code>statsapi.mlb.com/api/v1</code></td>
+      <td>選手マスタ、年度×階層の成績、移籍・昇格（transactions）</td>
+      <td><code>sportId</code>で階層を切り替える：1=MLB, 11=AAA, 12=AA, 13=A+, 14=A, 16=Rk</td></tr>
+  <tr><td>Baseball Savant</td>
+      <td>Statcast（MLB、AAAの一部）</td>
+      <td><code>pybaseball</code> または CSVエクスポートを使う。マイナーで取得できる範囲は実装時に確認する</td></tr>
+</table>
+
+<h3>6-2. 構成</h3>
+<pre><code>[バッチ: Python]                     [アプリ: Streamlit]
+ fetch_players.py   ─┐
+ fetch_stats.py     ─┼─▶  DuckDB  ──▶  検索ページ / 選手詳細ページ
+ fetch_transactions ─┤   (data/*.duckdb)      (st.cache_data で高速化)
+ fetch_statcast.py  ─┤
+ build_league_avg.py ┘</code></pre>
+
+<h3>6-3. テーブル案</h3>
+<pre><code>players          (player_id PK, name, name_ascii, birth_date, bats, throws,
+                  primary_pos, draft_year, draft_round, mlb_debut)
+season_batting   (player_id, season, sport_id, league_id, team_id,
+                  pa, ab, h, 2b, 3b, hr, bb, so, hbp, sf, ...)   -- チーム単位で保存し、合算はビューで作る
+season_pitching  (player_id, season, sport_id, league_id, team_id,
+                  ip_outs, tbf, h, hr, bb, so, er, ...)
+league_avg       (season, league_id, sport_id, group, avg_age, ops, k_pct, bb_pct, era, fip, ...)
+transactions     (player_id, date, type_code, from_team, to_team, description)
+statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ...)</code></pre>
+
+<!-- ========================================================= -->
+<h2 id="risks">7. リスク・注意点</h2>
+<div class="card warn">
+  <p><strong>① 初回のデータ取得量</strong><br>
+  10年分×全階層で、のべ数万人分になる見込み。選手1人ずつAPIを呼ぶと時間がかかるので、<strong>チームや階層単位でまとめて取れるエンドポイント</strong>を優先し、リトライと差分更新を最初から組み込む。</p>
+  <p><strong>② 2021年のマイナー再編</strong><br>
+  2021年に階層とリーグ名が変わった（Low-A／High-Aへの整理など）。年をまたいで比較できるよう、<code>sport_id</code>を基準に階層ラベルを統一する対応表を用意する。2020年はマイナーのシーズン自体がない。</p>
+  <p><strong>③ Statcastの欠損</strong><br>
+  マイナーのStatcastは限られた階層と年度にしかない。別タブに分けることで、軌跡グラフの見た目への影響は避けている。</p>
+  <p><strong>④ 移籍データのノイズ</strong><br>
+  transactionsにはリハビリ出場やオプション移動などの細かい記録が大量にある。グラフに出すのは<strong>昇格・降格・トレード・IL入り</strong>程度に絞り、残りは表に回す。</p>
+  <p><strong>⑤ リーグ平均の母集団</strong><br>
+  投手が打った打席や、ポジションプレーヤーの登板を平均に含めるかどうか。試作では「全打席・全投球回の合計から平均を出す」というシンプルな方針にする。</p>
+</div>
+
+<!-- ========================================================= -->
+<h2 id="open">8. 未決事項（実装しながら決める）</h2>
+<ul class="check">
+  <li>OPS+のような単純な比で十分か、wRC+相当（線形加重値を使う）まで作るか</li>
+  <li>小サンプルを「薄く」する閾値（例：打者100PA未満、投手20IP未満）</li>
+  <li>データの更新頻度（シーズン中は毎日か、手動実行か）</li>
+  <li>グラフライブラリ（Plotly推奨。点の大きさ・透明度・縦線イベントへの対応が楽）</li>
+  <li>独立リーグ、AFL（アリゾナ秋季リーグ）、冬季リーグを含めるか（現時点では含めない想定）</li>
+</ul>
+
+<!-- ========================================================= -->
+<h2 id="next">9. 次のステップ</h2>
+<ol>
+  <li><strong>データ取得の検証：</strong>選手1人（例：昇格の経験が多い若手）について、全階層の成績とtransactionsをAPIから取り、構造を確認する。</li>
+  <li><strong>バッチ作成：</strong>1シーズン分（2025年）の全階層について、選手・成績・リーグ平均をDuckDBに入れる。</li>
+  <li><strong>Streamlitで画面作成：</strong>検索ページと選手詳細ページ（成績表→軌跡グラフ→タイムラインの順に作る）。</li>
+  <li><strong>10年分に拡張：</strong>バッチを2016〜2026年分に広げ、「数秒で表示」の基準を満たすか確認する。</li>
+  <li><strong>Statcastタブの追加</strong></li>
+</ol>
+
+<footer>baseball_dashboard / docs/idea.html — ヒアリング（質問3ラウンド＋補足1ラウンド）を基に作成</footer>
+</main>
+</body>
+</html>
