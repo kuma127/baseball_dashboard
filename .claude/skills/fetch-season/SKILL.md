@@ -72,5 +72,5 @@ uv run python scripts/check_season.py <年度> --api-check 2
 ## 4. 報告と後片付け
 
 - ユーザーに、所要時間、件数（打撃・投球の行数、選手数）、検証結果を報告する。
-- 新しく見つかった課題は `docs/todo.md` に追記する。
+- 新しく見つかった課題は GitHub の issue に立てる（`gh issue create`、ラベルは `data` など）。
 - データ（`data/`）は `.gitignore` で除外しているので、コミットは不要。コードを直した場合だけコミットする（コミットやプッシュはユーザーの指示があってから）。

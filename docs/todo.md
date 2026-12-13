@@ -6,26 +6,13 @@
 
 ## 未対応・残っている課題
 
-### A. 通常の出場とリハビリ出場が混ざった成績を分ける（1 の残り）
+残っている課題とやりたいことは、GitHub の issue で管理している（https://github.com/kuma127/baseball_dashboard/issues ）。新しい課題も issue に立てる。このファイルにあった課題は次の issue に移した。
 
-- 同じ年・同じチームで両方がある場合、成績の行には `rehab = "mixed"` という印しか付けられない。
-- **例：** Jobe の2023年 Lakeland。6月にリハビリで出場し、7月22日に正式に割り当てられた。
-- **対応案：** 試合ごとのデータ（game log）を取り、リハビリ期間の日付で成績を分ける。月別や試合単位のデータを入れる段階で一緒に対応する。
-- **当面の扱い：** グラフでは `mixed` を通常の出場として描き、印だけ付ける。
-
-### B. 移籍記録のイベントをグラフにどう出すか（4 の残り）
-
-- 2025年の全記録（45,514件・21種類の種別コード）を集計し、分類を追加した（下の「対応済み」の 4）。
-- 未決：新しく追加したイベント（`outrighted`、`claimed`、`dfa`、`released` など）のうち、どれを軌跡グラフに描き、どれを表だけに出すか。画面を作るときに決める。
-- 残りの `other`（2025年で約1.5万件）は、IL 以外の SC（ステータス変更）、球団組織への割り当て、背番号の変更などで、軌跡には影響しない。
-
-### C. 2020年以前の年度を取得する前の対応
-
-- **Short-Season A（sport_id 15）：** 2020年以前は22球団ある階層だが、`statsapi.LEVELS` に入っていないので取りこぼす。`LEVELS` と `LEVEL_ORDER` に追加する（Rk と A の間）。
-- **AAA にメキシカンリーグが含まれる：** 2020年以前の AAA は46球団あり、MLB の傘下ではないメキシカンリーグが混ざる。対象から外すか決める。
-- **2020年：** マイナーのシーズンが中止で、MLB は60試合だけ。
-- **投手の打席：** ナ・リーグは2021年まで DH 制がなく、マイナーでも投手が打席に立つ試合があった。2021年の MLB と AAA は、打撃成績の行のうち投手の行がそれぞれ約800と約600ある（2022年以降は100前後）。リーグ平均（打撃）にも投手の打席が入っている。投手を平均の母集団から外すかは未決。
-- 手順は `.claude/skills/fetch-season/SKILL.md` の「年度ごとの事前チェック」にも書いてある。
+| 元の課題 | issue |
+|---|---|
+| A. 通常の出場とリハビリ出場が混ざった成績を分ける（1 の残り） | [#6](https://github.com/kuma127/baseball_dashboard/issues/6) |
+| B. 移籍記録のイベントをグラフにどう出すか（4 の残り） | [#8](https://github.com/kuma127/baseball_dashboard/issues/8) |
+| C. 2020年以前の年度を取得する前の対応 | [#5](https://github.com/kuma127/baseball_dashboard/issues/5)（親）、[#1](https://github.com/kuma127/baseball_dashboard/issues/1) Short-Season A、[#2](https://github.com/kuma127/baseball_dashboard/issues/2) メキシカンリーグ、[#3](https://github.com/kuma127/baseball_dashboard/issues/3) 2020年、[#4](https://github.com/kuma127/baseball_dashboard/issues/4) 投手の打席 |
 
 ## 対応済み
 
