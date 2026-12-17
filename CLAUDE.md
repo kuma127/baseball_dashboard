@@ -27,6 +27,7 @@ Streamlitで試作（MVP）を作っている段階。
 uv sync                                                  # 依存ライブラリのインストール
 uv run python scripts/build_season.py 2024               # 1シーズン分を取得して DuckDB に入れる（初回は約10分）
 uv run python scripts/check_season.py 2024 --api-check 2 # 取り込んだデータを検証する
+uv run python scripts/rebuild_league_avg.py              # リーグ平均と指標ビューだけを作り直す（計算方法を変えたとき）
 uv run streamlit run app/streamlit_app.py                # アプリを起動する
 uv run python scripts/fetch_player.py "Jackson Holliday" # 選手1人分の API 応答を確認する（調査用）
 ```
@@ -55,7 +56,8 @@ uv run python scripts/fetch_player.py "Jackson Holliday" # 選手1人分の API 
 - **チームは名前ではなく ID でつなぐ。** 球団名は年度によって変わる（例：Bowie Baysox → Chesapeake Baysox）。表示名は `teams` テーブルのその年度の名前を使う。
 - **成績はチーム単位で保存する。** 同じ年・同じ階層の複数球団の合算は、ビュー（`batting_stats` / `pitching_stats`）の `grain = 'level'` の行で計算する。`grain = 'team'` がチーム別の行。
 - **リハビリ出場には印を付ける。** 成績の行の `rehab` 列が `'rehab'`（リハビリだけ）か `'mixed'`（通常の出場と混在）。軌跡グラフで降格と見間違えないようにするため。
-- **リーグ平均はリーグ単位**（階層単位ではない）で、リハビリ出場も母集団に含める。パークファクターの補正はしていない。
+- **リーグ平均はリーグ単位**（階層単位ではない）で、リハビリ出場も母集団に含める。**打撃の平均は投手（`primary_pos = 'P'`）を除く。** パークファクターの補正はしていない。
+- **打撃の総合指標は wRC+。** wOBA の重みはリーグ・年度ごとに BaseRuns から導く（`db.py` の冒頭に計算方法）。リーグ平均や指標の計算を変えたら `scripts/rebuild_league_avg.py` で作り直す（API には問い合わせない）。
 - **新しい移籍記録の種別コード**が出たら、`statsapi.classify_transaction` に分類を足す。所属先が変わるものは `career.ROSTER_EVENTS` にも足す。`check_season.py` の検証で検出できる。
 
 ## 主なデータソース

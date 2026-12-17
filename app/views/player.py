@@ -11,10 +11,12 @@ from bbdash import queries
 from charts import EVENTS, Metric, trajectory_figure
 
 BATTING_METRICS = [
+    Metric("wrc_plus", "wRC+", ".0f", ref=100),
     Metric("ops_plus", "OPS+", ".0f", ref=100),
     Metric("k_pct_plus", "K%+", ".0f", ref=100, lower_is_better=True),
     Metric("bb_pct_plus", "BB%+", ".0f", ref=100),
     Metric("iso_plus", "ISO+", ".0f", ref=100),
+    Metric("woba", "wOBA", ".3f"),
     Metric("ops", "OPS", ".3f"),
     Metric("avg", "打率", ".3f"),
     Metric("obp", "出塁率", ".3f"),
@@ -107,13 +109,13 @@ def stats_table(stats: pd.DataFrame, kind: str, breakdown: bool) -> None:
             | {
                 "試合": rows["g"], "打席": rows["pa"], "本塁打": rows["hr"], "盗塁": rows["sb"],
                 "打率": rows["avg"], "出塁率": rows["obp"], "長打率": rows["slg"], "OPS": rows["ops"],
-                "ISO": rows["iso"], "BABIP": rows["babip"], "K%": rows["k_pct"], "BB%": rows["bb_pct"],
-                "OPS+": rows["ops_plus"], "K%+": rows["k_pct_plus"], "BB%+": rows["bb_pct_plus"],
+                "wOBA": rows["woba"], "ISO": rows["iso"], "BABIP": rows["babip"], "K%": rows["k_pct"], "BB%": rows["bb_pct"],
+                "wRC+": rows["wrc_plus"], "OPS+": rows["ops_plus"], "K%+": rows["k_pct_plus"], "BB%+": rows["bb_pct_plus"],
             }
         )
-        fmt = {c: st.column_config.NumberColumn(format="%.3f") for c in ["打率", "出塁率", "長打率", "OPS", "ISO", "BABIP"]}
+        fmt = {c: st.column_config.NumberColumn(format="%.3f") for c in ["打率", "出塁率", "長打率", "OPS", "wOBA", "ISO", "BABIP"]}
         fmt |= {c: pct for c in ["K%", "BB%"]}
-        fmt |= {c: st.column_config.NumberColumn(format="%.0f") for c in ["OPS+", "K%+", "BB%+"]}
+        fmt |= {c: st.column_config.NumberColumn(format="%.0f") for c in ["wRC+", "OPS+", "K%+", "BB%+"]}
     else:
         table = pd.DataFrame(
             base

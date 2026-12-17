@@ -6,7 +6,8 @@
 
 確認する内容:
     1. 階層ごとの件数（行数・選手数）
-    2. リーグ平均（MLB は OPS .700〜.750、防御率 3.8〜4.6 程度なら妥当）
+    2. リーグ平均（MLB は OPS .700〜.750、防御率 3.8〜4.6 程度なら妥当。打撃は投手を除く）
+    2b. wOBA の重み（MLB は尺度 1.15〜1.26、wHR 2.0 前後なら妥当）
     3. 欠損（選手情報がない、リーグが空）
     4. 移籍記録の重複
     5. 分類されていない種別コード（新しいコードが出ていないか）
@@ -31,6 +32,9 @@ KNOWN_OTHER_CODES = {"SC", "ASG", "NUM", "SU", "LON", "DEC", "DEI"}
 
 MLB_OPS_RANGE = (0.680, 0.770)
 MLB_ERA_RANGE = (3.6, 4.8)
+# FanGraphs の公表値（2016〜2025年）はおおむね scale 1.15〜1.26、wHR 1.94〜2.09
+MLB_WOBA_SCALE_RANGE = (1.10, 1.35)
+MLB_W_HR_RANGE = (1.85, 2.20)
 
 
 def main() -> None:
@@ -75,6 +79,25 @@ def main() -> None:
     """).fetchall():
         if not (MLB_OPS_RANGE[0] <= ops <= MLB_OPS_RANGE[1]) or not (MLB_ERA_RANGE[0] <= era <= MLB_ERA_RANGE[1]):
             problems.append(f"MLB リーグ {league} の平均が想定外（OPS {ops:.3f}, ERA {era:.2f}）")
+
+    print("■ 2b. wOBA の重み（BaseRuns から導出。打撃の平均は投手を除く）")
+    print(con.sql(f"""
+        SELECT t.level, t.league, round(b.woba, 3) AS woba, round(b.woba_scale, 3) AS scale, round(b.r_pa, 3) AS r_pa,
+               round(b.w_bb, 2) AS w_bb, round(b.w_1b, 2) AS w_1b, round(b.w_2b, 2) AS w_2b,
+               round(b.w_3b, 2) AS w_3b, round(b.w_hr, 2) AS w_hr
+        FROM league_avg_batting b
+        JOIN (SELECT DISTINCT league_id, league, level, sport_id FROM teams WHERE season = {season}) t USING (league_id)
+        WHERE b.season = {season}
+        ORDER BY t.sport_id, t.league
+    """))
+    for league, scale, w_hr in con.execute(f"""
+        SELECT l.league_id, b.woba_scale, b.w_hr FROM league_avg_batting b
+        JOIN (SELECT DISTINCT league_id FROM teams WHERE season = {season} AND sport_id = 1) l USING (league_id)
+        WHERE b.season = {season}
+    """).fetchall():
+        if scale is None or not (MLB_WOBA_SCALE_RANGE[0] <= scale <= MLB_WOBA_SCALE_RANGE[1]) \
+                or not (MLB_W_HR_RANGE[0] <= w_hr <= MLB_W_HR_RANGE[1]):
+            problems.append(f"MLB リーグ {league} の wOBA の重みが想定外（scale {scale}, wHR {w_hr}）")
 
     print("■ 3. 欠損")
     missing = con.execute(f"""

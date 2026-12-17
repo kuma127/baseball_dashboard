@@ -208,15 +208,17 @@
 <table>
   <tr><th>区分</th><th>打者</th><th>投手</th></tr>
   <tr><td>量</td><td>G, PA, AB</td><td>G, GS, IP, TBF</td></tr>
-  <tr><td>率系（全階層）</td><td>AVG / OBP / SLG / OPS, K%, BB%, ISO, BABIP, HR%</td><td>ERA, K%, BB%, K-BB%, HR/9, BABIP, FIP, WHIP</td></tr>
-  <tr><td>リーグ平均比（100＝平均）</td><td>OPS+, K%+, BB%+, ISO+</td><td>ERA-, FIP-, K%+, BB%+</td></tr>
+  <tr><td>率系（全階層）</td><td>AVG / OBP / SLG / OPS, wOBA, K%, BB%, ISO, BABIP, HR%</td><td>ERA, K%, BB%, K-BB%, HR/9, BABIP, FIP, WHIP</td></tr>
+  <tr><td>リーグ平均比（100＝平均）</td><td>wRC+, OPS+, K%+, BB%+, ISO+</td><td>ERA-, FIP-, K%+, BB%+</td></tr>
   <tr><td>Statcast（MLB・AAA）</td><td>平均打球速度, Barrel%, Hard-Hit%, xwOBA, Sweet-Spot%</td><td>平均球速, Whiff%, CSW%, xwOBA（被）, 球種割合</td></tr>
 </table>
 <div class="card">
   <strong>リーグ平均比の計算方針（試作版）</strong><br>
-  まず <code>指標値 ÷ 同じ年度・同じリーグの平均 × 100</code> という単純な比で十分とする（ERA−やFIP−は低いほど良い）。
+  K%+ などは <code>指標値 ÷ 同じ年度・同じリーグの平均 × 100</code> という単純な比にする（ERA−やFIP−は低いほど良い）。
+  打撃の総合指標は <strong>wRC+</strong> を主にする（issue #10）。線形加重値は試合ごとのデータがなくても求められるよう、
+  リーグ・年度ごとに BaseRuns から導き、リーグの実際の得点に合わせる（計算の詳細は <code>bbdash/db.py</code> の冒頭）。
   階層単位ではなく<strong>リーグ単位</strong>（例：AAAならPCLとIL）で平均を出す。打者有利のリーグとの差を補正するのが目的のため。
-  パークファクターによる補正は試作では行わない。
+  打撃の平均は<strong>投手を除いた野手</strong>で計算する（issue #4）。パークファクターによる補正は試作では行わない。
 </div>
 
 <!-- ========================================================= -->
@@ -266,13 +268,12 @@ statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ..
   <p><strong>④ 移籍データのノイズ</strong><br>
   transactionsにはリハビリ出場やオプション移動などの細かい記録が大量にある。グラフに出すのは<strong>昇格・降格・トレード・IL入り</strong>程度に絞り、残りは表に回す。</p>
   <p><strong>⑤ リーグ平均の母集団</strong><br>
-  投手が打った打席や、ポジションプレーヤーの登板を平均に含めるかどうか。試作では「全打席・全投球回の合計から平均を出す」というシンプルな方針にする。</p>
+  投手が打った打席や、ポジションプレーヤーの登板を平均に含めるかどうか。打撃の平均は投手（<code>primary_pos = 'P'</code>）を除く（issue #4 で決定）。投球の平均は全投球回の合計から出す。</p>
 </div>
 
 <!-- ========================================================= -->
 <h2 id="open">8. 未決事項（実装しながら決める）</h2>
 <ul class="check">
-  <li>OPS+のような単純な比で十分か、wRC+相当（線形加重値を使う）まで作るか</li>
   <li>小サンプルを「薄く」する閾値（例：打者100PA未満、投手20IP未満）</li>
   <li>データの更新頻度（シーズン中は毎日か、手動実行か）</li>
   <li>グラフライブラリ（Plotly推奨。点の大きさ・透明度・縦線イベントへの対応が楽）</li>
