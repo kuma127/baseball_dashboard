@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from bbdash import queries
-from charts import EVENTS, Metric, trajectory_figure
+from charts import EVENT_LABELS, Metric, trajectory_figure
 
 BATTING_METRICS = [
     Metric("wrc_plus", "wRC+", ".0f", ref=100),
@@ -139,6 +139,7 @@ def stats_table(stats: pd.DataFrame, kind: str, breakdown: bool) -> None:
 
 def stats_section(kind: str, stats: pd.DataFrame, events: pd.DataFrame, birth: dt.date | None) -> None:
     metrics = BATTING_METRICS if kind == "batting" else PITCHING_METRICS
+    # 小サンプルの基準は全階層・全年度で共通（issue #11）。ばらつきは主に打席数で決まるため
     volume_col, volume_label, small = ("pa", "打席", 100) if kind == "batting" else ("tbf", "対戦打者", 80)
 
     c1, c2, c3 = st.columns([2, 2, 3])
@@ -163,7 +164,8 @@ def stats_section(kind: str, stats: pd.DataFrame, events: pd.DataFrame, birth: d
     st.plotly_chart(fig, theme=None, config={"displayModeBar": False}, key=f"chart_{kind}")
     st.caption(
         f"点の大きさ＝{volume_label}数。{volume_label}が{small}未満の点は薄く表示。"
-        "白抜きの点＝リハビリ出場。同じ年の中では、階層が上がるほど右に置いています。"
+        "白抜きの点＝リハビリ出場。縦の破線＝トレードなどで球団が変わった日。"
+        "点の位置は、同じ年の中では階層が上がるほど右（日付ではないので、破線との前後関係は表の日付で確認）。"
     )
 
     st.subheader("年度×階層の成績", divider="gray")
@@ -228,7 +230,7 @@ else:
         pd.DataFrame(
             {
                 "日付": pd.to_datetime(ev["date"]).dt.strftime("%Y-%m-%d"),
-                "種類": ev["event"].map(lambda e: EVENTS.get(e, (None, None, e))[2]),
+                "種類": ev["event"].map(lambda e: EVENT_LABELS.get(e, e)),
                 "移動元": ev["from_team"].fillna("") + ev["from_level"].map(paren),
                 "移動先": ev["to_team"].fillna("") + ev["to_level"].map(paren),
                 "内容": ev["description"],

@@ -46,7 +46,7 @@ PALETTE = {
 # 同じ年の中での位置（階層が上がるほど右）
 LEVEL_OFFSET = {lv: 0.12 + 0.76 / (len(LEVELS) - 1) * i for i, lv in enumerate(LEVELS)}
 
-# 移籍イベントの表示（行、記号、日本語名）
+# グラフに描く移籍イベント（行、記号、日本語名）
 EVENT_ROWS = ["昇格", "降格", "移籍・契約", "故障"]
 EVENTS = {
     "promoted": ("昇格", "triangle-up", "昇格"),
@@ -59,14 +59,24 @@ EVENTS = {
     "rule5": ("移籍・契約", "diamond-open", "ルール5ドラフト"),
     "returned": ("移籍・契約", "diamond-open", "ルール5返却"),
     "signed": ("移籍・契約", "star", "契約"),
-    "dfa": ("移籍・契約", "x-thin-open", "DFA"),
     "released": ("移籍・契約", "x-thin-open", "解雇"),
     "free_agent": ("移籍・契約", "circle-open", "FA"),
     "retired": ("移籍・契約", "square-open", "引退"),
     "il_placed": ("故障", "x", "IL 入り"),
-    "il_activated": ("故障", "circle-open", "IL から復帰"),
-    "rehab": ("故障", "cross-thin-open", "リハビリ出場"),
 }
+# 表にだけ出すイベント（issue #8）。リハビリは白抜きの点で、DFA は多くの場合その後の動き
+# （outright、ウェーバー、解雇など）でわかる。残りは件数が多く、軌跡を読む助けになりにくい。
+TABLE_ONLY_EVENTS = {
+    "il_activated": "IL から復帰",
+    "rehab": "リハビリ出場",
+    "dfa": "DFA",
+    "assigned": "割り当て",
+    "lateral": "同じ階層での移動",
+}
+EVENT_LABELS = {event: label for event, (_, _, label) in EVENTS.items()} | TABLE_ONLY_EVENTS
+
+# 球団組織が変わるイベント。成績のグラフにも縦線を引く
+ORG_CHANGE_EVENTS = {"trade", "claimed", "rule5", "returned"}
 
 
 @dataclass(frozen=True)
@@ -122,7 +132,8 @@ def trajectory_figure(
     ]
     df = df.sort_values("x")
 
-    has_events = not events.empty
+    ev = events[events["event"].isin(EVENTS)].copy()
+    has_events = not ev.empty
     fig = make_subplots(
         rows=2 if has_events else 1,
         cols=1,
@@ -206,7 +217,6 @@ def trajectory_figure(
 
     # 移籍イベント
     if has_events:
-        ev = events[events["event"].isin(EVENTS)].copy()
         ev["x"] = [_event_x(d, birth_date, axis) for d in pd.to_datetime(ev["date"]).dt.date]
         for event, (row_name, symbol, label) in EVENTS.items():
             sub = ev[ev["event"] == event]
@@ -225,6 +235,8 @@ def trajectory_figure(
                 ),
                 row=2, col=1,
             )
+        for x in ev.loc[ev["event"].isin(ORG_CHANGE_EVENTS), "x"].unique():
+            fig.add_vline(x=x, line=dict(color=pal["ink2"], width=1, dash="dash"), opacity=0.6, layer="below")
         fig.update_yaxes(
             categoryorder="array", categoryarray=list(reversed(EVENT_ROWS)), type="category",
             showgrid=False, tickfont=dict(color=pal["ink2"], size=11), automargin=True, row=2, col=1,
@@ -232,7 +244,7 @@ def trajectory_figure(
 
     # 横軸: 1年ごとに区切り線、ラベルは年の中央
     if not df.empty or has_events:
-        xs = list(df["x"]) + (list(ev["x"]) if has_events and not ev.empty else [])
+        xs = list(df["x"]) + (list(ev["x"]) if has_events else [])
         lo, hi = int(min(xs)), int(max(xs))
         ticks = list(range(lo, hi + 1))
         tick_label = "{}" if axis == "season" else "{}歳"
