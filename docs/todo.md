@@ -45,7 +45,7 @@
 |---|---|---|---|
 | `OUT` | `outrighted` | ○ | 40人枠から外してマイナーへ（ほぼ MLB → AAA） |
 | `CLW` | `claimed` | ○ | ウェーバーで他球団が獲得 |
-| `R5` / `R5M` | `rule5` | ○ | ルール5ドラフト（R5M はマイナーフェーズ） |
+| `R5` / `R5M` | `rule5` | ○ | ルール5ドラフト（R5M はマイナーフェーズ）。2023年以前はドラフト当日の `CLW`（2023年は `DR`）で記録されているので、日付で見分ける（`statsapi.RULE5_DRAFT_DAYS`） |
 | `RTN` | `returned` | ○ | ルール5で獲得した選手の返却 |
 | `DES` | `dfa` | — | DFA（designated for assignment） |
 | `REL` | `released` | — | 解雇 |

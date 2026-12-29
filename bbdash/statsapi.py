@@ -331,6 +331,22 @@ def normalize_pitching(splits: list[dict]) -> list[dict]:
     return out
 
 
+# ルール5ドラフトの指名は、2024年から R5 / R5M で記録される。それより前は、ドラフト当日の別の種別コードで
+# 記録されている（説明文も "claimed off waivers" や "drafted"）ので、日付とコードで見分ける（issue #16）。
+# 当日の CLW は50〜80人で、ほかの日は数人まで。例外は2015年の Edgar Olmos（本物のウェーバー）だけ確認している。
+RULE5_DRAFT_DAYS = {
+    "2015-12-10": "CLW",
+    "2016-12-08": "CLW",
+    "2017-12-14": "CLW",
+    "2018-12-13": "CLW",
+    "2019-12-12": "CLW",
+    "2020-12-10": "CLW",
+    "2021-12-08": "CLW",  # ロックアウトのため、マイナーフェーズだけ
+    "2022-12-07": "CLW",
+    "2023-12-06": "DR",
+}
+
+
 def classify_transaction(t: dict) -> str:
     """グラフに出すイベントの種類を判定する。対象外は "other"。"""
     code = t.get("typeCode")
@@ -339,6 +355,8 @@ def classify_transaction(t: dict) -> str:
         return "rehab"
     if "injured list" in desc:
         return "il_activated" if "activated" in desc else "il_placed"
+    if code in ("R5", "R5M") or RULE5_DRAFT_DAYS.get(t.get("date")) == code:  # ルール5ドラフト（R5M はマイナーフェーズ）
+        return "rule5"
     if code == "TR":
         return "trade"
     if code in ("SE", "CU"):  # 契約選出 / 再昇格 → MLB 昇格
@@ -357,8 +375,6 @@ def classify_transaction(t: dict) -> str:
         return "outrighted"
     if code == "CLW":  # ウェーバーで他球団が獲得
         return "claimed"
-    if code in ("R5", "R5M"):  # ルール5ドラフト（R5M はマイナーフェーズ）
-        return "rule5"
     if code == "RTN":  # ルール5で獲得した選手の元球団への返却
         return "returned"
     # --- 所属先は変わらないが、イベントとして表示するもの
@@ -376,9 +392,17 @@ def classify_transaction(t: dict) -> str:
 
 
 def normalize_transactions(transactions: list[dict]) -> list[dict]:
-    """同じ日・同じイベント・同じ移動元と移動先の重複記録は1件にまとめる（説明文の表記揺れは無視）。"""
+    """同じ日・同じイベント・同じ移動元と移動先の重複記録は1件にまとめる（説明文の表記揺れは無視）。
+
+    ルール5の指名には、同じ指名が移動元なしでも記録されていることがある（2020年など）。移動元のある記録を残す。
+    """
     out = []
     seen = set()
+    rule5_with_from = {
+        (t.get("person", {}).get("id"), t.get("date"), t.get("toTeam", {}).get("id"))
+        for t in transactions
+        if t.get("fromTeam", {}).get("id") and classify_transaction(t) == "rule5"
+    }
     for t in transactions:
         key = (
             t.get("person", {}).get("id"),
@@ -390,6 +414,8 @@ def normalize_transactions(transactions: list[dict]) -> list[dict]:
         if key[2] == "other":  # 分類対象外は説明文まで見て、別の記録を潰さないようにする
             key += (t.get("description"),)
         if key in seen:
+            continue
+        if key[2] == "rule5" and key[3] is None and (key[0], key[1], key[4]) in rule5_with_from:
             continue
         seen.add(key)
         out.append(
