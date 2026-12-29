@@ -166,24 +166,57 @@ def normalize_teams(teams: list[dict]) -> dict[int, dict]:
     return out
 
 
-def fetch_team_stats(team_id: int, season: int, group: str) -> list[dict]:
-    """チーム単位の選手成績（group は "hitting" か "pitching"）。
+STATS_GROUPS = ("hitting", "pitching")
+PEOPLE_BATCH = 100  # /people で1回に指定する人数
 
-    /stats を sportId で呼ぶと、複数球団に所属した選手は合算の1行（チームは1つだけ）になり、
-    チーム別に分けられない。teamId を指定すると、そのチームでの成績だけが返る。
+
+def fetch_sport_team_stats(sport_id: int, season: int) -> dict[str, list[dict]]:
+    """その階層の全選手のチーム別成績。{"hitting": 生の splits, "pitching": 生の splits} を返す。
+
+    /stats を sportId で呼ぶと1回で全員分が取れるが、複数球団に所属した選手は合算の1行
+    （チームは1つだけ）になる。その選手だけ /people の stats で取り直し、チーム別の行に置き換える。
+    チームごとに /stats?teamId= を呼ぶ方法と、2019年の全階層で同じ結果になることを確認済み（issue #7）。
+    sport_id は API 側の ID（5442 を含む）。
     """
-    data = get_json(
-        "/stats",
-        {
-            "stats": "season",
-            "group": group,
-            "teamId": team_id,
-            "season": season,
-            "playerPool": "ALL",
-            "limit": 1000,
-        },
-    )
-    return data["stats"][0]["splits"] if data.get("stats") else []
+    out: dict[str, list[dict]] = {g: [] for g in STATS_GROUPS}
+    multi: set[tuple[str, int]] = set()  # 複数球団に所属した (group, player_id)
+    for group in STATS_GROUPS:
+        data = get_json(
+            "/stats",
+            {
+                "stats": "season", "group": group, "sportId": sport_id, "season": season,
+                "playerPool": "ALL", "limit": 10000,
+            },
+        )
+        stats = data["stats"][0] if data.get("stats") else {"splits": []}
+        splits = stats["splits"]
+        if len(splits) != stats.get("totalSplits", len(splits)):
+            raise RuntimeError(f"成績が途中で切れている（sport {sport_id} {group}: {len(splits)}/{stats['totalSplits']}）")
+        for sp in splits:
+            if sp.get("numTeams", 1) > 1:
+                multi.add((group, sp["player"]["id"]))
+            else:
+                out[group].append(sp)
+
+    found: set[tuple[str, int]] = set()
+    ids = sorted({pid for _, pid in multi})
+    for i in range(0, len(ids), PEOPLE_BATCH):
+        hydrate = f"stats(group=[{','.join(STATS_GROUPS)}],type=[season],season={season},sportId={sport_id})"
+        data = get_json(
+            "/people", {"personIds": ",".join(map(str, ids[i : i + PEOPLE_BATCH])), "hydrate": hydrate}
+        )
+        for person in data.get("people", []):
+            for st in person.get("stats", []):
+                key = (st["group"]["displayName"], person["id"])
+                if key not in multi:
+                    continue  # 打撃と投球の片方だけ複数球団の選手。1球団の側は上で取得済み
+                rows = [sp | {"player": {"id": person["id"]}} for sp in st["splits"] if "team" in sp]
+                if rows:
+                    out[key[0]] += rows
+                    found.add(key)
+    if multi - found:
+        raise RuntimeError(f"チーム別の成績が取れなかった選手がいる（sport {sport_id}）: {sorted(multi - found)[:5]}")
+    return out
 
 
 def fetch_sport_players(sport_id: int, season: int) -> list[dict]:

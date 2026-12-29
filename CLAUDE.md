@@ -25,7 +25,8 @@ Streamlitで試作（MVP）を作っている段階。
 
 ```bash
 uv sync                                                  # 依存ライブラリのインストール
-uv run python scripts/build_season.py 2024               # 1シーズン分を取得して DuckDB に入れる（初回は約10分）
+uv run python scripts/build_season.py 2024               # 1シーズン分を取得して DuckDB に入れる（1〜2分）
+uv run python scripts/build_season.py 2027 --refresh     # シーズン中の成績を最新にする（手動で、見たいときに実行）
 uv run python scripts/check_season.py 2024 --api-check 2 # 取り込んだデータを検証する
 uv run python scripts/rebuild_league_avg.py              # リーグ平均と指標ビューだけを作り直す（計算方法を変えたとき）
 uv run streamlit run app/streamlit_app.py                # アプリを起動する
@@ -71,6 +72,7 @@ uv run python scripts/fetch_player.py "Jackson Holliday" # 選手1人分の API 
 
 - MLB Stats API の利用規約（[copyright.txt](http://gdx.mlb.com/components/copyright.txt)）では、「個人的・非商用・大量取得でない利用」だけが許可されている。取得したデータを一般公開するサイトは、この範囲を超える可能性が高い。
 - APIキーも公表された回数制限もないが、負荷をかけないようにする。リクエストは `bbdash.statsapi.get_json` を通し、1本ずつ、既定で1秒以上の間隔を空けて送る。
+- 成績は階層ごとに一括で取る（`statsapi.fetch_sport_team_stats`。1年度あたり合計50〜60リクエスト）。チームごとに取ると約500リクエストになる。
 - 取得結果は `data/raw/` に保存して使い回し、同じデータを何度も取りに行かない。
 
 ## 言語

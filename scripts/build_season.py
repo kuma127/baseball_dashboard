@@ -6,18 +6,18 @@
     uv run python scripts/build_season.py 2025 --interval 2  # リクエスト間隔を2秒にする
 
 API への負荷を抑えるため、リクエストは1本ずつ、既定で1秒以上の間隔を空けて送る。
-1年分で約500回（初回のみ。2回目以降はキャッシュを使う）なので、初回は10分前後かかる。
+1年分で約60回なので、1〜2分で終わる。2回目以降はキャッシュを使う。
 
 処理の流れ:
     1. 球団一覧（対象年度と前年度）            /teams
-    2. チームごとの打撃・投球成績                /stats?teamId=...   （約230チーム × 2）
+    2. 打撃・投球成績（階層ごとに一括）         /stats?sportId=... と /people（複数球団に所属した選手）
     3. 選手マスタ                                /sports/{id}/players と /people
     4. 移籍記録（前年10月1日〜対象年度末）      /transactions?startDate&endDate（1か月ずつ）
        → 階層と昇格・降格を判定し、成績の行にリハビリ出場の印を付ける
     5. DuckDB へ書き込み、リーグ平均を計算し、指標ビューを作る
 
 API の応答は data/raw/seasons/<年度>/ に保存する。途中で止まっても、再実行すれば取得済みの分は再利用する。
-ただし、まだ終わっていない月の移籍記録は毎回取り直す。シーズン中に成績を更新したいときは --refresh を付ける。
+ただし、月が終わる前に保存した移籍記録は取り直す。シーズン中に成績を更新したいときは --refresh を付ける。
 移籍記録を前年10月から取るのは、リハビリ判定で使う「4月15日時点の所属先」を割り出すため。
 """
 
@@ -37,8 +37,6 @@ sys.path.insert(0, str(ROOT))
 
 from bbdash import career, db, statsapi  # noqa: E402
 
-PEOPLE_BATCH = 100
-
 
 class RawCache:
     """API 応答を JSON ファイルとして保存し、次回はファイルから読む。"""
@@ -47,11 +45,13 @@ class RawCache:
         self.root = root
         self.refresh = refresh
 
-    def get(self, name: str, fetch: Callable[[], Any], cacheable: bool = True) -> Any:
-        """cacheable=False のときは保存済みの内容を使わず、毎回 API から取り直す（保存はする）。"""
+    def get(self, name: str, fetch: Callable[[], Any], complete_on: dt.date | None = None) -> Any:
+        """complete_on を渡すと、その日より前に保存した内容は途中までのものとみなし、API から取り直す。"""
         path = self.root / f"{name}.json"
-        if cacheable and path.exists() and not self.refresh:
-            return json.loads(path.read_text())
+        if path.exists() and not self.refresh:
+            saved_on = dt.date.fromtimestamp(path.stat().st_mtime)
+            if complete_on is None or saved_on >= complete_on:
+                return json.loads(path.read_text())
         data = fetch()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False))
@@ -98,32 +98,26 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     raw_target = [t for t in raw if t["id"] in teams and (not minors_cancelled or teams[t["id"]]["sport_id"] == 1)]
     log(f"  {season}年: {len(teams)} 球団" + ("（マイナー中止のため、成績は MLB だけ取得）" if minors_cancelled else ""))
 
-    # 2. チームごとの成績 -------------------------------------------------
-    log("2/5 チームごとの打撃・投球成績")
-    jobs = [(tid, group) for tid in sorted(t["id"] for t in raw_target) for group in ("hitting", "pitching")]
-
-    def fetch_stats(job: tuple[int, str]) -> tuple[str, list[dict]]:
-        tid, group = job
-        splits = cache.get(
-            f"stats/{group}_{tid}", lambda: statsapi.fetch_team_stats(tid, season, group)
-        )
-        return group, splits
-
+    # 2. 成績 -------------------------------------------------------------
+    log("2/5 打撃・投球成績")
+    sport_ids = sorted({t["sport"]["id"] for t in raw_target})  # API 側の ID（5442 を含む）
     batting, pitching = [], []
-    for group, splits in run_each(fetch_stats, jobs, "成績"):
-        if group == "hitting":
-            batting += statsapi.normalize_batting(splits)
-        else:
-            pitching += statsapi.normalize_pitching(splits)
+    for sid in sport_ids:
+        stats = cache.get(f"stats/sport{sid}", lambda sid=sid: statsapi.fetch_sport_team_stats(sid, season))
+        batting += statsapi.normalize_batting(stats["hitting"])
+        pitching += statsapi.normalize_pitching(stats["pitching"])
+    # 球団一覧にないチーム（対象外）の行は入れない
+    batting = [r for r in batting if r["team_id"] in teams]
+    pitching = [r for r in pitching if r["team_id"] in teams]
     # リーグは球団一覧の値に揃える（/stats の league 名は略称で返るため ID だけ使う）
     for r in batting + pitching:
-        r["league_id"] = teams.get(r["team_id"], {}).get("league_id", r["league_id"])
+        r["league_id"] = teams[r["team_id"]]["league_id"]
     log(f"  打撃 {len(batting)} 行 / 投球 {len(pitching)} 行")
 
     # 3. 選手マスタ -------------------------------------------------------
     log("3/5 選手マスタ")
     people: dict[int, dict] = {}
-    for sport_id in sorted({t["sport"]["id"] for t in raw_target}):  # API 側の ID（5442 を含む）
+    for sport_id in sport_ids:
         raw = cache.get(
             f"players_sport{sport_id}", lambda sid=sport_id: statsapi.fetch_sport_players(sid, season)
         )
@@ -131,8 +125,8 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
             people.setdefault(p["id"], p)
     stat_ids = {r["player_id"] for r in batting + pitching}
     missing = sorted(stat_ids - people.keys())
-    for i in range(0, len(missing), PEOPLE_BATCH):
-        chunk = missing[i : i + PEOPLE_BATCH]
+    for i in range(0, len(missing), statsapi.PEOPLE_BATCH):
+        chunk = missing[i : i + statsapi.PEOPLE_BATCH]
         raw = cache.get(f"people/missing_{i:05d}", lambda c=chunk: statsapi.fetch_people(c))
         for p in raw:
             people[p["id"]] = p
@@ -147,15 +141,14 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     tx_end = min(dt.date(season, 12, 31), dt.date.today())  # 進行中の年度は今日まで
     ranges = month_ranges(tx_start, tx_end)
 
-    today = dt.date.today()
-
     def fetch_tx(rng: tuple[str, str]) -> list[dict]:
-        # まだ終わっていない月（今月）の記録は増えていくので、保存済みの内容は使わない
-        month_finished = dt.date.fromisoformat(rng[1]) < today
+        # 月の途中で保存した記録は、その後の分が抜けている。日本時間は米国より進んでいるので、
+        # 月末の2日後以降に保存したものだけを完全とみなす
+        month_end = (dt.date.fromisoformat(rng[0]) + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
         return cache.get(
             f"transactions/{rng[0]}",
             lambda: statsapi.fetch_transactions_range(*rng),
-            cacheable=month_finished,
+            complete_on=month_end + dt.timedelta(days=2),
         )
 
     raw_tx = [t for chunk in run_each(fetch_tx, ranges, "移籍記録") for t in chunk]
