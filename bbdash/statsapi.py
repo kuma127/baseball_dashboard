@@ -30,9 +30,31 @@ LEVELS: dict[int, str] = {
     12: "AA",
     13: "A+",
     14: "A",
+    15: "A-",  # Short-Season A。2020年まで
     16: "Rk",
 }
-LEVEL_ORDER = {sid: i for i, sid in enumerate([16, 14, 13, 12, 11, 1])}
+LEVEL_ORDER = {sid: i for i, sid in enumerate([16, 15, 14, 13, 12, 11, 1])}  # 低い順
+
+# API の sport_id → LEVELS の sport_id。2019〜2020年の Pioneer League と Appalachian League は
+# Rookie Advanced (5442) という別の ID で返る（2018年以前は 16）。年度間で揃え、同じ年の Rk を
+# 1つに合算できるよう 16 として扱う。
+SPORT_ID_ALIASES = {5442: 16}
+
+# 取り込まないリーグ。メキシカンリーグ (125) は2020年まで AAA 扱いで返るが、MLB の傘下ではない。
+# parentOrgId はコミッショナー事務局の ID が入っているので、親球団の有無では見分けられない。
+EXCLUDED_LEAGUES = {125}
+
+# マイナーのシーズンが中止になった年度（球団一覧は返るが、成績はない）
+MINORS_CANCELLED_SEASONS = {2020}
+
+
+def canonical_sport_id(row: dict) -> int | None:
+    """API の応答（球団や成績の行）の sport_id を LEVELS のものに揃える。対象外なら None。"""
+    if row.get("league", {}).get("id") in EXCLUDED_LEAGUES:
+        return None
+    sport_id = row.get("sport", {}).get("id")
+    sport_id = SPORT_ID_ALIASES.get(sport_id, sport_id)
+    return sport_id if sport_id in LEVELS else None
 
 
 # ---------------------------------------------------------------- リクエスト間隔の制御
@@ -118,7 +140,7 @@ def fetch_transactions(player_id: int) -> list[dict]:
 
 def fetch_teams(season: int) -> list[dict]:
     """その年度の MLB とマイナー各階層の球団一覧。球団名と階層は年度ごとに変わりうる。"""
-    sport_ids = ",".join(str(s) for s in LEVELS)
+    sport_ids = ",".join(str(s) for s in [*LEVELS, *SPORT_ID_ALIASES])
     return get_json("/teams", {"sportIds": sport_ids, "season": season}).get("teams", [])
 
 
@@ -126,8 +148,8 @@ def normalize_teams(teams: list[dict]) -> dict[int, dict]:
     """team_id → {name, sport_id, level, league_id, league, parent_org_id, abbreviation, location, venue, division}"""
     out = {}
     for t in teams:
-        sport_id = t.get("sport", {}).get("id")
-        if sport_id not in LEVELS:
+        sport_id = canonical_sport_id(t)
+        if sport_id is None:
             continue
         out[t["id"]] = {
             "name": t["name"],
@@ -202,15 +224,14 @@ def _team_rows(splits: list[dict]) -> list[dict]:
     """チーム別の行だけを残し、対象の階層 (LEVELS) に絞る。"""
     rows = []
     for sp in splits:
-        sport_id = sp.get("sport", {}).get("id")
-        if "team" not in sp or sport_id not in LEVELS:
+        if "team" not in sp or canonical_sport_id(sp) is None:
             continue
         rows.append(sp)
     return rows
 
 
 def _base(sp: dict) -> dict:
-    sport_id = sp["sport"]["id"]
+    sport_id = canonical_sport_id(sp)
     return {
         "season": int(sp["season"]),
         "sport_id": sport_id,

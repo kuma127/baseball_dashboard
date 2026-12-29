@@ -9,7 +9,7 @@ import streamlit as st
 
 from bbdash import queries
 
-MINOR_LEVELS = ["AAA", "AA", "A+", "A", "Rk"]
+MINOR_LEVELS = ["AAA", "AA", "A+", "A", "A-", "Rk"]  # A-（Short-Season A）は2020年まで
 DIVISION_ORDER = [
     "American League East", "American League Central", "American League West",
     "National League East", "National League Central", "National League West",
@@ -67,14 +67,15 @@ with tab_clubs:
             "地区": mlb["parent_division"].map(division_label).values,
             "MLB 球団": mlb["name"].values,
         }
-        | {lv: grouped.reindex(mlb["team_id"])[lv].fillna("").values if lv in grouped else "" for lv in MINOR_LEVELS}
+        | {lv: grouped.reindex(mlb["team_id"])[lv].fillna("").values for lv in MINOR_LEVELS if lv in grouped}
     )
     st.dataframe(
         table,
         hide_index=True,
         height=35 * (len(table) + 1) + 3,
         column_config={
-            "Rk": st.column_config.TextColumn("Rk", help="ルーキーリーグ（FCL / ACL / DSL）。複数ある球団が多い"),
+            "Rk": st.column_config.TextColumn("Rk", help="ルーキーリーグ（FCL / ACL / DSL など）。複数ある球団が多い"),
+            "A-": st.column_config.TextColumn("A-", help="Short-Season A（2020年まで）"),
         },
     )
 
@@ -136,6 +137,8 @@ with tab_changes:
     elif changes.empty:
         st.success(f"{season - 1}年からの変更はありません。")
     else:
+        # 親球団がない球団（ドミニカン・サマーリーグの合同チームなど）
+        changes = changes.fillna({"parent": "（親球団なし）", "parent_prev": "（親球団なし）"})
 
         def describe(r: pd.Series) -> str:
             if r["change"] == "new":

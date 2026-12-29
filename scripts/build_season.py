@@ -93,11 +93,14 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
         raw = cache.get(f"teams_{s}", lambda s=s: statsapi.fetch_teams(s))
         teams_by_season[s] = statsapi.normalize_teams(raw)
     teams = teams_by_season[season]
-    log(f"  {season}年: {len(teams)} 球団")
+    # 成績と選手を取る球団。マイナーが中止の年度は、空の応答しか返らないマイナーを省く（球団一覧には残す）
+    minors_cancelled = season in statsapi.MINORS_CANCELLED_SEASONS
+    raw_target = [t for t in raw if t["id"] in teams and (not minors_cancelled or teams[t["id"]]["sport_id"] == 1)]
+    log(f"  {season}年: {len(teams)} 球団" + ("（マイナー中止のため、成績は MLB だけ取得）" if minors_cancelled else ""))
 
     # 2. チームごとの成績 -------------------------------------------------
     log("2/5 チームごとの打撃・投球成績")
-    jobs = [(tid, group) for tid in sorted(teams) for group in ("hitting", "pitching")]
+    jobs = [(tid, group) for tid in sorted(t["id"] for t in raw_target) for group in ("hitting", "pitching")]
 
     def fetch_stats(job: tuple[int, str]) -> tuple[str, list[dict]]:
         tid, group = job
@@ -120,7 +123,7 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     # 3. 選手マスタ -------------------------------------------------------
     log("3/5 選手マスタ")
     people: dict[int, dict] = {}
-    for sport_id in statsapi.LEVELS:
+    for sport_id in sorted({t["sport"]["id"] for t in raw_target}):  # API 側の ID（5442 を含む）
         raw = cache.get(
             f"players_sport{sport_id}", lambda sid=sport_id: statsapi.fetch_sport_players(sid, season)
         )

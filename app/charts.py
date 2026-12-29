@@ -1,7 +1,7 @@
 """軌跡グラフ（Plotly）。
 
 配色（dataviz スキルの検証スクリプトで確認済み）:
-    マイナー5階層は青の段階色（順序つき）、MLB だけオレンジ（到達を目立たせる）。
+    マイナー6階層は青の段階色（順序つき）、MLB だけオレンジ（到達を目立たせる）。
     ライト: Rk→AAA が薄→濃。ダーク: Rk→AAA が暗→明（上の階層ほど目立つ）。
     色だけに頼らないよう、各点に階層名のラベルを付け、表も併せて出す。
 
@@ -20,11 +20,13 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-LEVELS = ["Rk", "A", "A+", "AA", "AAA", "MLB"]  # 低い順
+from bbdash.statsapi import MINORS_CANCELLED_SEASONS
+
+LEVELS = ["Rk", "A-", "A", "A+", "AA", "AAA", "MLB"]  # 低い順（A- は2020年までの Short-Season A）
 
 PALETTE = {
     "light": {
-        "levels": {"Rk": "#84b9f3", "A": "#519ced", "A+": "#257de0", "AA": "#1b64be", "AAA": "#0f4a96", "MLB": "#f47230"},
+        "levels": {"Rk": "#84b9f3", "A-": "#5ba2ef", "A": "#338ced", "A+": "#2370cd", "AA": "#1757ac", "AAA": "#0e3d7e", "MLB": "#f47230"},
         "surface": "#ffffff",
         "ink": "#191919",
         "ink2": "#666666",
@@ -32,7 +34,7 @@ PALETTE = {
         "path": "rgba(102,102,102,0.45)",
     },
     "dark": {
-        "levels": {"Rk": "#1b64be", "A": "#257de0", "A+": "#519ced", "AA": "#84b9f3", "AAA": "#b6d5f8", "MLB": "#e76624"},
+        "levels": {"Rk": "#1757ac", "A-": "#2370cd", "A": "#338ced", "A+": "#6aabf1", "AA": "#9dc8f7", "AAA": "#cce3fd", "MLB": "#e76624"},
         "surface": "#0e1117",  # Streamlit のダークテーマの背景
         "ink": "#efefef",
         "ink2": "#9c9c9c",
@@ -42,7 +44,7 @@ PALETTE = {
 }
 
 # 同じ年の中での位置（階層が上がるほど右）
-LEVEL_OFFSET = {lv: 0.12 + 0.152 * i for i, lv in enumerate(LEVELS)}
+LEVEL_OFFSET = {lv: 0.12 + 0.76 / (len(LEVELS) - 1) * i for i, lv in enumerate(LEVELS)}
 
 # 移籍イベントの表示（行、記号、日本語名）
 EVENT_ROWS = ["昇格", "降格", "移籍・契約", "故障"]
@@ -242,6 +244,16 @@ def trajectory_figure(
             )
         for t in ticks[1:]:
             fig.add_vline(x=t, line=dict(color=pal["grid"], width=1))
+        # マイナーが中止の年は、成績がないことが欠落に見えないよう注記する
+        for year in MINORS_CANCELLED_SEASONS:
+            u = season_unit(year, birth_date, axis)
+            if lo <= u <= hi:
+                fig.add_vrect(
+                    x0=u, x1=u + 1, fillcolor=pal["grid"], opacity=0.35, line_width=0, layer="below",
+                    annotation_text="マイナー中止" if axis == "season" else f"{year}年 マイナー中止",
+                    annotation_position="bottom left",
+                    annotation_font=dict(color=pal["ink2"], size=10), row=1, col=1,
+                )
 
     fig.update_yaxes(
         title=dict(text=metric.label + ("（低いほど良い）" if metric.lower_is_better else ""), font=dict(color=pal["ink2"])),

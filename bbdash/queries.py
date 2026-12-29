@@ -11,13 +11,19 @@ import duckdb
 import pandas as pd
 
 from bbdash.db import DEFAULT_DB_PATH
+from bbdash.statsapi import LEVEL_ORDER, LEVELS
+
 
 def level_rank_sql(col: str) -> str:
-    """階層の高さ（大きいほど上。MLB=6 … Rk=1）を求める SQL 式。col は sport_id の列。"""
-    return (
-        f"CASE {col} WHEN 1 THEN 6 WHEN 11 THEN 5 WHEN 12 THEN 4 "
-        f"WHEN 13 THEN 3 WHEN 14 THEN 2 WHEN 16 THEN 1 END"
-    )
+    """階層の高さ（大きいほど上。Rk=0 … MLB が最大）を求める SQL 式。col は sport_id の列。"""
+    whens = " ".join(f"WHEN {sid} THEN {rank}" for sid, rank in LEVEL_ORDER.items())
+    return f"CASE {col} {whens} END"
+
+
+def level_name_sql(col: str) -> str:
+    """level_rank_sql の値を階層ラベルに戻す SQL 式。"""
+    whens = " ".join(f"WHEN {rank} THEN '{LEVELS[sid]}'" for sid, rank in LEVEL_ORDER.items())
+    return f"CASE {col} {whens} END"
 
 
 def _query(sql: str, params: list | None = None, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
@@ -68,8 +74,7 @@ def search_players(text: str, limit: int = 100, db_path: Path = DEFAULT_DB_PATH)
     )
     SELECT p.player_id, p.name, p.primary_pos, p.bats, p.throws, p.birth_date,
            r.season AS latest_season, r.level AS latest_level, r.team AS latest_team,
-           CASE s.top_rank WHEN 6 THEN 'MLB' WHEN 5 THEN 'AAA' WHEN 4 THEN 'AA'
-                           WHEN 3 THEN 'A+' WHEN 2 THEN 'A' WHEN 1 THEN 'Rk' END AS top_level,
+           {level_name_sql('s.top_rank')} AS top_level,
            s.first_season, s.last_season
     FROM players p
     JOIN ranked r ON r.player_id = p.player_id AND r.rn = 1

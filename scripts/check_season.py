@@ -28,9 +28,9 @@ sys.path.insert(0, str(ROOT))
 from bbdash import db, statsapi  # noqa: E402
 
 # classify_transaction で意図的に other にしている種別コード
-KNOWN_OTHER_CODES = {"SC", "ASG", "NUM", "SU", "LON", "DEC", "DEI"}
+KNOWN_OTHER_CODES = {"SC", "ASG", "NUM", "SU", "LON", "DEC", "DEI", "TRN"}  # TRN は冬季リーグの球団間の移動
 
-MLB_OPS_RANGE = (0.680, 0.770)
+MLB_OPS_RANGE = (0.680, 0.790)  # 投手を除く。最も高い2019年のナ・リーグが .776（投手を含めると .753）
 MLB_ERA_RANGE = (3.6, 4.8)
 # FanGraphs の公表値（2016〜2025年）はおおむね scale 1.15〜1.26、wHR 1.94〜2.09
 MLB_WOBA_SCALE_RANGE = (1.10, 1.35)
