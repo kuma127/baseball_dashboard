@@ -6,7 +6,7 @@
     uv run python scripts/build_season.py 2025 --interval 2  # リクエスト間隔を2秒にする
 
 API への負荷を抑えるため、リクエストは1本ずつ、既定で1秒以上の間隔を空けて送る。
-1年分で約60回なので、1〜2分で終わる。2回目以降はキャッシュを使う。
+1年分で約80〜90回なので、2分ほどで終わる。2回目以降はキャッシュを使う。
 
 処理の流れ:
     1. 球団一覧（対象年度と前年度）            /teams
@@ -14,7 +14,9 @@ API への負荷を抑えるため、リクエストは1本ずつ、既定で1�
     3. 選手マスタ                                /sports/{id}/players と /people
     4. 移籍記録（前年10月1日〜対象年度末）      /transactions?startDate&endDate（1か月ずつ）
        → 階層と昇格・降格を判定し、成績の行にリハビリ出場の印を付ける
-    5. DuckDB へ書き込み、リーグ平均を計算し、指標ビューを作る
+    5. 空振り率（全階層）と Statcast 系の指標（MLB だけ）
+                                                 /stats?stats=seasonAdvanced,expectedStatistics,metricAverages と /people
+    6. DuckDB へ書き込み、リーグ平均を計算し、指標ビューを作る
 
 API の応答は data/raw/seasons/<年度>/ に保存する。途中で止まっても、再実行すれば取得済みの分は再利用する。
 ただし、月が終わる前に保存した移籍記録は取り直す。シーズン中に成績を更新したいときは --refresh を付ける。
@@ -87,7 +89,7 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     cache = RawCache(ROOT / "data" / "raw" / "seasons" / str(season), refresh)
 
     # 1. 球団一覧 ---------------------------------------------------------
-    log("1/5 球団一覧")
+    log("1/6 球団一覧")
     teams_by_season: career.TeamsBySeason = {}
     for s in (season - 1, season):
         raw = cache.get(f"teams_{s}", lambda s=s: statsapi.fetch_teams(s))
@@ -99,7 +101,7 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     log(f"  {season}年: {len(teams)} 球団" + ("（マイナー中止のため、成績は MLB だけ取得）" if minors_cancelled else ""))
 
     # 2. 成績 -------------------------------------------------------------
-    log("2/5 打撃・投球成績")
+    log("2/6 打撃・投球成績")
     sport_ids = sorted({t["sport"]["id"] for t in raw_target})  # API 側の ID（5442 を含む）
     batting, pitching = [], []
     for sid in sport_ids:
@@ -115,7 +117,7 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     log(f"  打撃 {len(batting)} 行 / 投球 {len(pitching)} 行")
 
     # 3. 選手マスタ -------------------------------------------------------
-    log("3/5 選手マスタ")
+    log("3/6 選手マスタ")
     people: dict[int, dict] = {}
     for sport_id in sport_ids:
         raw = cache.get(
@@ -136,7 +138,7 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
         log(f"  ⚠ 選手情報が取れなかった選手: {len(stat_ids) - len(players)} 人")
 
     # 4. 移籍記録 ---------------------------------------------------------
-    log("4/5 移籍記録")
+    log("4/6 移籍記録")
     tx_start = dt.date(season - 1, 10, 1)
     tx_end = min(dt.date(season, 12, 31), dt.date.today())  # 進行中の年度は今日まで
     ranges = month_ranges(tx_start, tx_end)
@@ -176,8 +178,23 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
     n_rehab = sum(1 for r in batting + pitching if r["rehab"])
     log(f"  リハビリの印が付いた行 {n_rehab} 行")
 
-    # 5. DuckDB -----------------------------------------------------------
-    log(f"5/5 DuckDB へ書き込み ({db_path.relative_to(ROOT) if db_path.is_relative_to(ROOT) else db_path})")
+    # 5. 空振り率と Statcast ----------------------------------------------
+    log("5/6 空振り率と Statcast")
+    discipline: list[dict] = []
+    for sid in sport_ids:
+        raw = cache.get(f"discipline/sport{sid}", lambda sid=sid: statsapi.fetch_discipline(sid, season))
+        discipline += statsapi.normalize_discipline(raw, season)
+    statcast = statsapi.normalize_statcast(
+        cache.get("statcast/season", lambda: statsapi.fetch_statcast(season)), season
+    )
+    mlb_pitchers = sorted({r["player_id"] for r in pitching if r["sport_id"] == 1})
+    arsenal = statsapi.normalize_pitch_arsenals(
+        cache.get("statcast/arsenal", lambda: statsapi.fetch_pitch_arsenals(mlb_pitchers, season)), season
+    )
+    log(f"  空振り率 {len(discipline)} 行 / Statcast {len(statcast)} 行 / 球種 {len(arsenal)} 行")
+
+    # 6. DuckDB -----------------------------------------------------------
+    log(f"6/6 DuckDB へ書き込み ({db_path.relative_to(ROOT) if db_path.is_relative_to(ROOT) else db_path})")
     team_rows = [{"season": season, "team_id": tid} | t for tid, t in teams.items()]
     con = db.connect(db_path)
     try:
@@ -190,6 +207,9 @@ def build(season: int, refresh: bool, db_path: Path) -> None:
             pitching=pitching,
             transactions=transactions,
             transactions_range=(tx_start.isoformat(), tx_end.isoformat()),
+            discipline=discipline,
+            statcast=statcast,
+            arsenal=arsenal,
         )
         db.create_views(con)
         summary = con.execute(

@@ -99,6 +99,29 @@ def main() -> None:
                 or not (MLB_W_HR_RANGE[0] <= w_hr <= MLB_W_HR_RANGE[1]):
             problems.append(f"MLB リーグ {league} の wOBA の重みが想定外（scale {scale}, wHR {w_hr}）")
 
+    print("■ 2c. 空振り率と Statcast（空振り率がない階層は、計測が不完全で除いたもの）")
+    rows = con.execute(
+        """SELECT sport_id, sum(whiffs) / sum(swings), sum(swings) / sum(volume) FROM plate_discipline
+           WHERE season = ? AND grp = 'pitching' GROUP BY 1 ORDER BY 1""", [season],
+    ).fetchall()
+    for sid, whiff, per_pa in rows:
+        print(f"  {statsapi.LEVELS[sid]:<4} 空振り率 {whiff:.1%}  1打席あたりのスイング {per_pa:.2f}")
+        if not 0.20 <= whiff <= 0.35:
+            problems.append(f"{statsapi.LEVELS[sid]} の空振り率が想定外です（{whiff:.1%}）")
+    if not rows:
+        problems.append("空振り率のデータがありません")
+    # 期待値は MLB の実際の値に近いはず。大きくずれたら、API が無効な値を返している
+    n, diff, ev = con.execute(
+        """SELECT count(*), sum((c.xba - s.avg) * s.ab) / sum(s.ab), sum(c.ev_avg * c.bbe) / sum(c.bbe)
+           FROM statcast_season c JOIN batting_stats s
+             ON s.season = c.season AND s.player_id = c.player_id AND s.sport_id = 1 AND s.grain = 'level'
+           WHERE c.season = ? AND c.grp = 'hitting' AND s.pa >= 100""", [season],
+    ).fetchone()
+    if not n or abs(diff) > 0.015 or not 86 <= ev <= 91:
+        problems.append(f"MLB の Statcast の値が想定外です（{n} 人、xBA−打率 {diff}、打球速度 {ev}）")
+    else:
+        print(f"  MLB 100打席以上 {n} 人：xBA−打率 {diff:+.3f}、平均打球速度 {ev:.1f} mph")
+
     print("■ 3. 欠損")
     missing = con.execute(f"""
         SELECT

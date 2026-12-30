@@ -95,7 +95,7 @@
   <tr><td>日本人・NPB</td><td>特別扱いなし</td><td>NPB時代の成績は対象外</td></tr>
   <tr><td>時間の粒度</td><td>年度×階層</td><td>月別や試合単位は将来の拡張で対応</td></tr>
   <tr><td>年代</td><td>直近10年程度（2016〜2026）</td><td>2020年はマイナーのシーズンがなかったため欠ける</td></tr>
-  <tr><td>指標</td><td>率系の指標＋Statcast</td><td>Statcastは別タブで、データがあるMLBとAAAのみ表示</td></tr>
+  <tr><td>指標</td><td>率系の指標＋Statcast</td><td>Statcastは別タブで、MLBのみ表示（issue #9）。空振り率は全階層で表示</td></tr>
   <tr><td>データ取得</td><td>事前にバッチで取得してDBに保存</td><td>リーグ平均比を出すには全選手のデータが必要なため</td></tr>
   <tr><td>グラフの横軸</td><td>年度（年齢に切り替え可能）</td><td>将来の選手比較でも同じ切り替えを使う</td></tr>
   <tr><td>複数球団への所属</td><td>合算行を表示し、展開するとチーム別の内訳</td><td>同じ年・同じ階層で途中移籍した場合など</td></tr>
@@ -165,7 +165,7 @@
 └──────────────────────────────────────────────────────┘</div>
 <ul>
   <li><strong>年齢(Δ)：</strong>その階層・リーグの平均年齢との差。試作の決定事項には入っていないが、追加の手間が小さく軌跡の解釈に役立つので、表の1列として入れる案。</li>
-  <li><strong>Statcastタブ：</strong>MLBとAAA（データがある年のみ）について、年度ごとの打球速度などを表示する。データがない階層は「データなし」と明示する。</li>
+  <li><strong>Statcastタブ：</strong>MLB について、年度ごとの打球速度や xwOBA などを MLB 平均と並べて表示する。AAA 以下はデータがないことを明示する。</li>
 </ul>
 
 <h3 id="screen-affiliates">4-3. 傘下組織（2026-11-28 追加）</h3>
@@ -210,7 +210,8 @@
   <tr><td>量</td><td>G, PA, AB</td><td>G, GS, IP, TBF</td></tr>
   <tr><td>率系（全階層）</td><td>AVG / OBP / SLG / OPS, wOBA, K%, BB%, ISO, BABIP, HR%</td><td>ERA, K%, BB%, K-BB%, HR/9, BABIP, FIP, WHIP</td></tr>
   <tr><td>リーグ平均比（100＝平均）</td><td>wRC+, OPS+, K%+, BB%+, ISO+</td><td>ERA-, FIP-, K%+, BB%+</td></tr>
-  <tr><td>Statcast（MLB・AAA）</td><td>平均打球速度, Barrel%, Hard-Hit%, xwOBA, Sweet-Spot%</td><td>平均球速, Whiff%, CSW%, xwOBA（被）, 球種割合</td></tr>
+  <tr><td>Statcast（MLB）</td><td>平均・最高打球速度, Barrel%, xwOBA, xBA, xSLG, xwOBAcon</td><td>被xwOBA, 被xBA, 被xSLG, 被xwOBAcon, 球種の割合と平均球速</td></tr>
+  <tr><td>空振り率（全階層）</td><td>空振り ÷ スイング</td><td>空振り ÷ スイング</td></tr>
 </table>
 <div class="card">
   <strong>リーグ平均比の計算方針（試作版）</strong><br>
@@ -231,8 +232,8 @@
       <td>選手マスタ、年度×階層の成績、移籍・昇格（transactions）</td>
       <td><code>sportId</code>で階層を切り替える：1=MLB, 11=AAA, 12=AA, 13=A+, 14=A, 15=A-（2020年まで）, 16=Rk。2019〜2020年の 5442（Rookie Advanced）は 16 に読み替える</td></tr>
   <tr><td>Baseball Savant</td>
-      <td>Statcast（MLB、AAAの一部）</td>
-      <td><code>pybaseball</code> または CSVエクスポートを使う。マイナーで取得できる範囲は実装時に確認する</td></tr>
+      <td>使わない</td>
+      <td>利用規約が自動スクリプトでの収集を禁じているため（issue #9）</td></tr>
 </table>
 
 <h3>6-2. 構成</h3>
@@ -254,7 +255,9 @@ season_pitching  (player_id, season, sport_id, league_id, team_id,
                   ip_outs, tbf, h, hr, bb, so, er, ...)
 league_avg       (season, league_id, sport_id, group, avg_age, ops, k_pct, bb_pct, era, fip, ...)
 transactions     (player_id, date, type_code, from_team, to_team, description)
-statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ...)</code></pre>
+plate_discipline (season, player_id, grp, sport_id, league_id, volume, swings, whiffs)   -- 全階層の空振り率
+statcast_season  (season, player_id, grp, bbe, ev_avg, ev_max, barrel_pct, xba, xslg, xwoba, xwobacon)  -- MLB だけ
+pitch_arsenal    (season, player_id, pitch_type, pitch_name, pitches, pct, speed_avg)   -- MLB だけ</code></pre>
 
 <!-- ========================================================= -->
 <h2 id="risks">7. リスク・注意点</h2>
@@ -264,7 +267,7 @@ statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ..
   <p><strong>② 2021年のマイナー再編</strong><br>
   2021年に階層とリーグ名が変わった（Low-A／High-Aへの整理など）。年をまたいで比較できるよう、<code>sport_id</code>を基準に階層ラベルを統一する対応表を用意する。2020年以前の Short-Season A（<code>A-</code>）は独立した階層として扱い、AAA 扱いで返るメキシカンリーグは取り込まない（issue #1、#2 で決定）。2020年はマイナーのシーズン自体がないので MLB だけを取り込み、軌跡グラフに「マイナー中止」の帯を出す。60試合の成績も、ほかの年と同じ指標と小サンプルの基準で扱う（issue #3 で決定）。</p>
   <p><strong>③ Statcastの欠損</strong><br>
-  マイナーのStatcastは限られた階層と年度にしかない。別タブに分けることで、軌跡グラフの見た目への影響は避けている。</p>
+  マイナーのStatcastは Baseball Savant にしかなく、使わない（下の「決定済み：Statcast」）。別タブに分けることで、軌跡グラフの見た目への影響は避けている。</p>
   <p><strong>④ 移籍データのノイズ</strong><br>
   transactionsにはリハビリ出場やオプション移動などの細かい記録が大量にある。グラフに出すのは<strong>昇格・降格・トレード・IL入り</strong>程度に絞り、残りは表に回す。</p>
   <p><strong>⑤ リーグ平均の母集団</strong><br>
@@ -280,7 +283,14 @@ statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ..
 
 <h3>決定済み：データの更新</h3>
 <ul>
-  <li><strong>頻度（issue #7）：</strong>自動では更新せず、見たいときに手動で実行する。階層ごとの一括取得（約50リクエスト、1〜2分）で全件を取り直すので、差分だけを取る仕組みは作らない。手順は Skill の <code>fetch-season</code> にまとめた。</li>
+  <li><strong>頻度（issue #7）：</strong>自動では更新せず、見たいときに手動で実行する。階層ごとの一括取得（約80リクエスト、約2分）で全件を取り直すので、差分だけを取る仕組みは作らない。手順は Skill の <code>fetch-season</code> にまとめた。</li>
+</ul>
+
+<h3>決定済み：Statcast（issue #9）</h3>
+<ul>
+  <li><strong>取得元：</strong>MLB Stats API だけを使う。Baseball Savant は、MLB の利用規約が自動スクリプトでの収集を禁じているので使わない。</li>
+  <li><strong>2024年の Savant の値との照合（200打席・対戦打者200人以上）：</strong>打者の平均打球速度はほぼ一致。xwOBA は平均で .004 低く、差は最大 .016。空振り率は差が平均 0.1 ポイント未満。</li>
+  <li><strong>使わない値：</strong>マイナーの期待値と打球速度（無効な値が返る）、投手の打球速度（ファウルを含み、平均 6.5 mph 低い）、投手の Barrel%（API がエラーを返す）。Hard-Hit%、Sweet-Spot%、CSW% は取得方法が見つかっていない。</li>
 </ul>
 
 <h2 id="open">8. 未決事項（実装しながら決める）</h2>
@@ -296,7 +306,7 @@ statcast_season  (player_id, season, level, group, avg_ev, barrel_pct, xwoba, ..
   <li><strong>バッチ作成：</strong>1シーズン分（2025年）の全階層について、選手・成績・リーグ平均をDuckDBに入れる。</li>
   <li><strong>Streamlitで画面作成：</strong>検索ページと選手詳細ページ（成績表→軌跡グラフ→タイムラインの順に作る）。</li>
   <li><strong>10年分に拡張：</strong>バッチを2016〜2026年分に広げ、「数秒で表示」の基準を満たすか確認する。</li>
-  <li><strong>Statcastタブの追加</strong></li>
+  <li><strong>Statcastタブの追加</strong>（対応済み。issue #9）</li>
 </ol>
 
 <footer>baseball_dashboard / docs/idea.html — ヒアリング（質問3ラウンド＋補足1ラウンド）を基に作成</footer>

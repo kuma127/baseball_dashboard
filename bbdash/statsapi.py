@@ -219,6 +219,58 @@ def fetch_sport_team_stats(sport_id: int, season: int) -> dict[str, list[dict]]:
     return out
 
 
+def _fetch_all_splits(stats: str, group: str, sport_id: int, season: int, **extra: Any) -> list[dict]:
+    """/stats で全選手分の splits を1回で取る。"""
+    data = get_json(
+        "/stats",
+        {
+            "stats": stats, "group": group, "sportId": sport_id, "season": season,
+            "playerPool": "ALL", "limit": 10000, "gameType": "R",
+        }
+        | extra,
+    )
+    return data["stats"][0]["splits"] if data.get("stats") else []
+
+
+def fetch_discipline(sport_id: int, season: int) -> dict[str, list[dict]]:
+    """その階層の全選手のスイング数と空振り数（seasonAdvanced）。複数球団の選手は合算の1行。"""
+    return {g: _fetch_all_splits("seasonAdvanced", g, sport_id, season) for g in STATS_GROUPS}
+
+
+# Statcast 系の指標は MLB だけ取る（issue #9）。マイナーの sport_id を指定しても値は返るが、
+# metricAverages は指定を無視して MLB の値を返し、expectedStatistics は実際の打率より .25 ほど低い無効な値になる。
+STATCAST_SPORT_ID = 1
+
+
+def fetch_statcast(season: int) -> dict[str, dict[str, list[dict]]]:
+    """MLB の全選手の期待値（xwOBA など）、打球速度、バレル。{group: {種類: splits}}
+
+    打球速度とバレルは打者だけ取る。投手の打球速度にはファウルも含まれ、Savant より平均 6.5 mph 低い。
+    投手のバレルは、一括でも選手単位でも API がエラー (500) を返す。
+    """
+    sid = STATCAST_SPORT_ID
+    return {
+        g: {
+            "expected": _fetch_all_splits("expectedStatistics", g, sid, season),
+        }
+        | {
+            m: _fetch_all_splits("metricAverages", g, sid, season, metrics=m)
+            for m in (("launchSpeed", "barreledBall") if g == "hitting" else ())
+        }
+        for g in STATS_GROUPS
+    }
+
+
+def fetch_pitch_arsenals(player_ids: list[int], season: int) -> list[dict]:
+    """MLB の投手の球種ごとの割合と球速。/people の応答（stats 付き）を返す。"""
+    hydrate = f"stats(group=[pitching],type=[pitchArsenal],season={season},sportId={STATCAST_SPORT_ID},gameType=R)"
+    out = []
+    for i in range(0, len(player_ids), PEOPLE_BATCH):
+        ids = ",".join(map(str, player_ids[i : i + PEOPLE_BATCH]))
+        out += get_json("/people", {"personIds": ids, "hydrate": hydrate}).get("people", [])
+    return out
+
+
 def fetch_sport_players(sport_id: int, season: int) -> list[dict]:
     """その年度にその階層に登録された選手の一覧（選手マスタ用）。"""
     return get_json(f"/sports/{sport_id}/players", {"season": season}).get("people", [])
@@ -329,6 +381,88 @@ def normalize_pitching(splits: list[dict]) -> list[dict]:
             }
         )
     return out
+
+
+# 1打席あたりのスイング数がこれより少ないリーグは、全球を計測していないとみなす。計測済みのリーグは 1.5〜1.9、
+# 2019年のコンプレックスリーグ（AZL・GCL・DSL）は 1.1〜1.3 で、空振り率も45%前後と不自然に高い。
+MIN_SWINGS_PER_PA = 1.4
+
+
+def normalize_discipline(raw: dict[str, list[dict]], season: int) -> list[dict]:
+    """fetch_discipline の結果を整形する。計測が不完全なリーグの行は除く。"""
+    out = []
+    for group, splits in raw.items():
+        volume = "plateAppearances" if group == "hitting" else "battersFaced"
+        rows = [
+            {
+                "season": season,
+                "player_id": sp["player"]["id"],
+                "grp": group,
+                "sport_id": canonical_sport_id(sp),
+                "league_id": sp.get("league", {}).get("id") or 0,
+                "volume": sp["stat"].get(volume, 0),
+                "swings": sp["stat"].get("totalSwings", 0),
+                "whiffs": sp["stat"].get("swingAndMisses", 0),
+            }
+            for sp in splits
+            if canonical_sport_id(sp) is not None
+        ]
+        totals: dict[int, list[int]] = {}
+        for r in rows:
+            t = totals.setdefault(r["league_id"], [0, 0])
+            t[0] += r["swings"]
+            t[1] += r["volume"]
+        out += [r for r in rows if totals[r["league_id"]][0] >= MIN_SWINGS_PER_PA * totals[r["league_id"]][1] > 0]
+    return out
+
+
+def _to_float(value: Any) -> float | None:
+    """".312" のような文字列を数値にする。値がないとき（".---" など）は None。"""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_statcast(raw: dict[str, dict[str, list[dict]]], season: int) -> list[dict]:
+    out = []
+    for group, kinds in raw.items():
+        rows: dict[int, dict] = {}
+
+        def row(sp: dict) -> dict:
+            pid = sp["player"]["id"]
+            return rows.setdefault(pid, {"season": season, "player_id": pid, "grp": group})
+
+        for sp in kinds["expected"]:
+            s = sp["stat"]
+            row(sp).update(
+                xba=_to_float(s.get("avg")), xslg=_to_float(s.get("slg")),
+                xwoba=_to_float(s.get("woba")), xwobacon=_to_float(s.get("wobaCon")),
+            )
+        for sp in kinds.get("launchSpeed", []):
+            m = sp["stat"]["metric"]
+            row(sp).update(bbe=sp.get("numOccurrences"), ev_avg=m.get("averageValue"), ev_max=m.get("maxValue"))
+        for sp in kinds.get("barreledBall", []):  # 打球のうちバレルの割合。小数2桁（1%単位）に丸めた値で返る
+            row(sp).update(barrel_pct=sp["stat"]["metric"].get("averageValue"))
+        out += rows.values()
+    return out
+
+
+def normalize_pitch_arsenals(people: list[dict], season: int) -> list[dict]:
+    return [
+        {
+            "season": season,
+            "player_id": p["id"],
+            "pitch_type": sp["stat"]["type"]["code"],
+            "pitch_name": sp["stat"]["type"].get("description"),
+            "pitches": sp["stat"].get("count"),
+            "pct": sp["stat"].get("percentage"),
+            "speed_avg": sp["stat"].get("averageSpeed"),
+        }
+        for p in people
+        for st in p.get("stats", [])
+        for sp in st["splits"]
+    ]
 
 
 # ルール5ドラフトの指名は、2024年から R5 / R5M で記録される。それより前は、ドラフト当日の別の種別コードで

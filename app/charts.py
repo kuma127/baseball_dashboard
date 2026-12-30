@@ -88,6 +88,37 @@ class Metric:
     lower_is_better: bool = False
 
 
+def statcast_figure(df: pd.DataFrame, metric: Metric, *, theme: str) -> go.Figure:
+    """MLB の年度別 Statcast 指標。選手（線と点）と MLB 平均（点線）。df は queries.statcast の結果。"""
+    pal = PALETTE["dark" if theme == "dark" else "light"]
+    df = df[df[metric.col].notna()]
+    fig = go.Figure()
+    # データのない年度（MLB に出ていない年）は線をつながない
+    full = df.set_index("season").reindex(range(int(df["season"].min()), int(df["season"].max()) + 1))
+    if f"lg_{metric.col}" in full:
+        fig.add_trace(go.Scatter(
+            x=full.index, y=full[f"lg_{metric.col}"], mode="lines+markers", name="MLB 平均",
+            line=dict(color=pal["ink2"], width=1.5, dash="dot"), marker=dict(size=5, color=pal["ink2"]),
+            hovertemplate="%{x} MLB 平均: %{y:" + metric.fmt + "}<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=full.index, y=full[metric.col], mode="lines+markers", name="選手",
+        line=dict(color=pal["levels"]["MLB"], width=2), marker=dict(size=9, color=pal["levels"]["MLB"]),
+        hovertemplate="<b>%{x}</b> " + metric.label + ": %{y:" + metric.fmt + "}<extra></extra>",
+    ))
+    fig.update_xaxes(tickvals=list(full.index), tickformat="d", showgrid=False, tickfont=dict(color=pal["ink2"]))
+    fig.update_yaxes(
+        title=dict(text=metric.label + ("（低いほど良い）" if metric.lower_is_better else ""), font=dict(color=pal["ink2"])),
+        tickformat=metric.fmt, gridcolor=pal["grid"], zeroline=False, tickfont=dict(color=pal["ink2"]), automargin=True,
+    )
+    fig.update_layout(
+        height=300, margin=dict(l=70, r=20, t=30, b=30), hovermode="closest",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(color=pal["ink2"])),
+        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font=dict(color=pal["ink"]),
+    )
+    return fig
+
+
 def season_unit(year: int, birth_date: dt.date | None, axis: str) -> float:
     """年度を横軸の単位に直す。年齢軸では、その年の6月30日時点の年齢（MLB の「シーズン年齢」）。"""
     if axis == "season" or birth_date is None:

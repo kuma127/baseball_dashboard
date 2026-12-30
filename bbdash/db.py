@@ -10,6 +10,9 @@
                        年度×リーグの平均（season_* から計算。リハビリ出場も母集団に含める）
                        打撃の平均は野手だけ（primary_pos = 'P' の投手を除く。issue #4）。
                        打撃には wOBA の重みと1打席あたり得点も持つ（下の「wOBA と wRC+」）。
+    plate_discipline   年度×選手×階層のスイング数と空振り数（全階層。計測が不完全なリーグは除く）
+    statcast_season    年度×選手の Statcast 系の指標（MLB だけ）
+    pitch_arsenal      年度×投手×球種の割合と球速（MLB だけ）
 
 wOBA と wRC+（issue #10）:
     試合ごとのデータがないので、線形加重値はリーグ・年度ごとに BaseRuns から導く。
@@ -132,6 +135,27 @@ CREATE TABLE IF NOT EXISTS league_avg_pitching (
     PRIMARY KEY (season, league_id)
 );
 
+-- grp は 'hitting' / 'pitching'
+CREATE TABLE IF NOT EXISTS plate_discipline (
+    season INTEGER NOT NULL, player_id INTEGER NOT NULL, grp VARCHAR NOT NULL,
+    sport_id INTEGER NOT NULL, league_id INTEGER NOT NULL,
+    volume INTEGER, swings INTEGER, whiffs INTEGER,
+    PRIMARY KEY (season, player_id, grp, sport_id, league_id)
+);
+
+CREATE TABLE IF NOT EXISTS statcast_season (
+    season INTEGER NOT NULL, player_id INTEGER NOT NULL, grp VARCHAR NOT NULL,
+    bbe INTEGER, ev_avg DOUBLE, ev_max DOUBLE, barrel_pct DOUBLE,  -- この行は打者だけ
+    xba DOUBLE, xslg DOUBLE, xwoba DOUBLE, xwobacon DOUBLE,
+    PRIMARY KEY (season, player_id, grp)
+);
+
+CREATE TABLE IF NOT EXISTS pitch_arsenal (
+    season INTEGER NOT NULL, player_id INTEGER NOT NULL, pitch_type VARCHAR NOT NULL,
+    pitch_name VARCHAR, pitches INTEGER, pct DOUBLE, speed_avg DOUBLE,
+    PRIMARY KEY (season, player_id, pitch_type)
+);
+
 CREATE OR REPLACE MACRO safe_div(a, b) AS CASE WHEN b > 0 THEN a::DOUBLE / b END;
 -- BaseRuns の偏微分による、イベント1回の得点価値からアウト1回の得点価値を引いたもの。
 -- a, b, c はリーグ合計の A, B, C。ea, eb, ed はそのイベント1回で増える A, B, D。
@@ -173,6 +197,11 @@ ALTER TABLE league_avg_batting ADD COLUMN IF NOT EXISTS w_hr DOUBLE;
 PLAYER_COLS = [
     "player_id", "name", "birth_date", "bats", "throws", "primary_pos", "draft_year", "mlb_debut", "active",
 ]
+DISCIPLINE_COLS = ["season", "player_id", "grp", "sport_id", "league_id", "volume", "swings", "whiffs"]
+STATCAST_COLS = [
+    "season", "player_id", "grp", "bbe", "ev_avg", "ev_max", "barrel_pct", "xba", "xslg", "xwoba", "xwobacon",
+]
+ARSENAL_COLS = ["season", "player_id", "pitch_type", "pitch_name", "pitches", "pct", "speed_avg"]
 TRANSACTION_COLS = [
     "transaction_id", "player_id", "date", "type_code", "event",
     "from_team_id", "from_team", "from_level", "to_team_id", "to_team", "to_level", "description",
@@ -202,6 +231,10 @@ _PITCHING_RATES = """
 """
 
 VIEWS = f"""
+CREATE OR REPLACE VIEW whiff_rates AS  -- 空振り率（空振り ÷ スイング）。年度×階層の合算（grain = 'level' の行）に付ける
+SELECT season, player_id, sport_id, grp, safe_div(sum(whiffs), sum(swings)) AS whiff_pct
+FROM plate_discipline GROUP BY ALL;
+
 CREATE OR REPLACE VIEW batting_lines AS
 WITH team_lines AS (
     SELECT b.*, 'team' AS grain, 1 AS num_teams,
@@ -246,7 +279,7 @@ SELECT * FROM level_lines;
 
 CREATE OR REPLACE VIEW batting_stats AS
 WITH r AS (SELECT *, {_BATTING_RATES} FROM batting_lines)
-SELECT *,
+SELECT r.*, w.whiff_pct,
     age - lg_age                                         AS age_vs_lg,
     safe_div(woba_num, woba_den)                         AS woba,
     100 * (1 + safe_div(wraa, lg_runs))                  AS wrc_plus,
@@ -254,7 +287,10 @@ SELECT *,
     100 * safe_div(iso, lg_iso)                          AS iso_plus,
     100 * safe_div(k_pct, lg_k_pct)                      AS k_pct_plus,
     100 * safe_div(bb_pct, lg_bb_pct)                    AS bb_pct_plus
-FROM r;
+FROM r
+LEFT JOIN whiff_rates w
+       ON w.season = r.season AND w.player_id = r.player_id AND w.sport_id = r.sport_id
+      AND w.grp = 'hitting' AND r.grain = 'level';
 
 CREATE OR REPLACE VIEW pitching_lines AS
 WITH team_lines AS (
@@ -294,14 +330,17 @@ WITH r AS (
         safe_div(3 * (13 * hr + 3 * (bb + hbp) - 2 * so), outs) + lg_fip_const AS fip
     FROM pitching_lines
 )
-SELECT *,
+SELECT r.*, w.whiff_pct,
     k_pct - bb_pct                          AS k_bb_pct,
     age - lg_age                            AS age_vs_lg,
     100 * safe_div(era, lg_era)             AS era_minus,
     100 * safe_div(fip, lg_era)             AS fip_minus,  -- リーグ全体の FIP は ERA と一致するよう定数を決めている
     100 * safe_div(k_pct, lg_k_pct)         AS k_pct_plus,
     100 * safe_div(bb_pct, lg_bb_pct)       AS bb_pct_plus
-FROM r;
+FROM r
+LEFT JOIN whiff_rates w
+       ON w.season = r.season AND w.player_id = r.player_id AND w.sport_id = r.sport_id
+      AND w.grp = 'pitching' AND r.grain = 'level';
 """
 
 LEAGUE_AVG = [
@@ -432,6 +471,9 @@ def replace_season(
     pitching: list[dict],
     transactions: list[dict],
     transactions_range: tuple[str, str],
+    discipline: list[dict],
+    statcast: list[dict],
+    arsenal: list[dict],
 ) -> None:
     """その年度のデータを入れ替える（再実行しても重複しない）。1つのトランザクションで行う。"""
     con.begin()
@@ -439,6 +481,8 @@ def replace_season(
         con.execute("DELETE FROM teams WHERE season = ?", [season])
         con.execute("DELETE FROM season_batting WHERE season = ?", [season])
         con.execute("DELETE FROM season_pitching WHERE season = ?", [season])
+        for table in ("plate_discipline", "statcast_season", "pitch_arsenal"):
+            con.execute(f"DELETE FROM {table} WHERE season = ?", [season])
         # 移籍記録の期間は前後の年度のバッチと重なる（例: 2025年10〜12月は 2025年分と 2026年分の両方）。
         # 期間内の全記録を消すと、今回の年度に成績がない選手の記録まで消えるので、
         # 今回書き込む選手（その年度に成績がある選手）の記録だけを入れ替える。
@@ -461,6 +505,9 @@ def replace_season(
         _insert(con, "season_batting", BATTING_COLS, batting)
         _insert(con, "season_pitching", PITCHING_COLS, pitching)
         _insert(con, "transactions", TRANSACTION_COLS, transactions)
+        _insert(con, "plate_discipline", DISCIPLINE_COLS, discipline)
+        _insert(con, "statcast_season", STATCAST_COLS, statcast)
+        _insert(con, "pitch_arsenal", ARSENAL_COLS, arsenal)
         _update_league_avg(con, season)
         con.commit()
     except Exception:

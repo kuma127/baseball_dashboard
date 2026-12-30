@@ -126,6 +126,58 @@ def transactions(player_id: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFram
     return _query(sql, [player_id], db_path=db_path)
 
 
+# Statcast の指標と、MLB 平均を出すときの重み（statcast_season と成績の列）
+_STATCAST_WEIGHTS = {
+    "ev_avg": "bbe", "barrel_pct": "bbe", "xwobacon": "(ab - so)",
+    "xba": "ab", "xslg": "ab", "xwoba": "volume", "whiff_pct": "volume",
+}
+
+
+def statcast(player_id: int, group: str, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    """MLB での年度別 Statcast 指標。group は "hitting" か "pitching"。
+
+    MLB 平均（lg_ の付く列）は打球数や打数で加重した平均。打撃は投手を除く（リーグ平均と同じ。issue #4）。
+    avg は実際の打率（投手は被打率）。取り込み前の DB では空の DataFrame を返す。
+    """
+    view, volume = ("batting_stats", "pa") if group == "hitting" else ("pitching_stats", "tbf")
+    avgs = ",\n               ".join(
+        f"sum({c} * {w}) FILTER ({c} IS NOT NULL) / nullif(sum({w}) FILTER ({c} IS NOT NULL), 0) AS lg_{c}"
+        for c, w in _STATCAST_WEIGHTS.items()
+    )
+    sql = f"""
+    WITH m AS (
+        SELECT c.*, s.{volume} AS volume, s.ab, s.so, s.whiff_pct, safe_div(s.h, s.ab) AS avg,
+               {"s.slg" if group == "hitting" else "NULL::DOUBLE"} AS slg,
+               p.primary_pos
+        FROM statcast_season c
+        JOIN {view} s ON s.season = c.season AND s.player_id = c.player_id AND s.sport_id = 1 AND s.grain = 'level'
+        LEFT JOIN players p ON p.player_id = c.player_id
+        WHERE c.grp = ?
+    ),
+    lg AS (
+        SELECT season,
+               {avgs}
+        FROM m WHERE {"primary_pos IS DISTINCT FROM 'P'" if group == "hitting" else "true"}
+        GROUP BY season
+    )
+    SELECT m.*, lg.* EXCLUDE (season) FROM m JOIN lg USING (season)
+    WHERE m.player_id = ? ORDER BY m.season
+    """
+    try:
+        return _query(sql, [group, player_id], db_path=db_path)
+    except (duckdb.CatalogException, duckdb.BinderException):
+        return pd.DataFrame()
+
+
+def pitch_mix(player_id: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    """MLB での年度別の球種（割合の多い順）。取り込み前の DB では空の DataFrame を返す。"""
+    sql = "SELECT * FROM pitch_arsenal WHERE player_id = ? ORDER BY season, pct DESC"
+    try:
+        return _query(sql, [player_id], db_path=db_path)
+    except duckdb.CatalogException:
+        return pd.DataFrame()
+
+
 def affiliates(season: int, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     """その年度の全球団（MLB を含む）と、親球団（MLB 球団）の情報。
 
